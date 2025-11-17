@@ -1,0 +1,3429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- NEW TITLE -->
+    <title>Interactive Sphero Indi Mat</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+
+    <!--
+        FIREBASE SDKs and INITIALIZATION
+        NOTE: The Firebase configuration, app_id, and initial_auth_token are provided
+        by the environment as global variables: __app_id, __firebase_config, and __initial_auth_token.
+    -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInWithPopup, GoogleAuthProvider, onAuthStateChanged, signOut, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, addDoc, collection, query, getDocs, deleteDoc, onSnapshot, setLogLevel, getDoc, updateDoc, where } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getAnalytics } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-analytics.js";
+
+        // --- GLOBAL STUDENT LESSON CHECK (FIX) ---
+        const urlParams_head = new URLSearchParams(window.location.search);
+        const studentLessonId_head = urlParams_head.get('lesson');
+
+        document.addEventListener('DOMContentLoaded', () => {
+
+            // --- ADMIN FEATURE: SET YOUR ADMIN ID ---
+            const ADMIN_USER_ID = "5qB8PRjsLtTtnWYqkKJRx3wNGc52";
+            // --- END ADMIN FEATURE ---
+            
+            let currentUserId = null; // <-- FIX: Declare currentUserId here
+
+            // --- HELPER FUNCTION: Image Resizing ---
+            function resizeImage(dataUrl, maxWidth = 256, maxHeight = 256, quality = 0.7) {
+                return new Promise((resolve, reject) => {
+                    if (!dataUrl || !dataUrl.startsWith('data:image')) {
+                        resolve(dataUrl);
+                        return;
+                    }
+                    const img = new Image();
+                    img.src = dataUrl;
+                    img.onload = () => {
+                        let width = img.width;
+                        let height = img.height;
+                        if (width <= maxWidth && height <= maxHeight) {
+                            resolve(dataUrl); 
+                            return;
+                        }
+                        if (width > height) {
+                            if (width > maxWidth) {
+                                height = Math.round((height * maxWidth) / width);
+                                width = maxWidth;
+                            }
+                        } else {
+                            if (height > maxHeight) {
+                                width = Math.round((width * maxHeight) / height);
+                                height = maxHeight;
+                            }
+                        }
+                        const canvas = document.createElement('canvas');
+                        canvas.width = width;
+                        canvas.height = height;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, width, height);
+                        const newDataUrl = canvas.toDataURL('image/jpeg', quality);
+                        resolve(newDataUrl);
+                    };
+                    img.onerror = (error) => {
+                        console.error("Error loading image for resizing:", error);
+                        resolve(dataUrl); 
+                    };
+                });
+            }
+            // --- END HELPER FUNCTION ---
+
+
+            // --- ENVIRONMENT VARIABLES (MANDATORY USE) ---
+            const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+            const firebaseConfig = {
+                apiKey: "AIzaSyBXqG7qw33MVN53b1dN96VfO-uwDdLenVc",
+                authDomain: "color-code-766b4.firebaseapp.com",
+                // --- FIX: Added projectId ---
+                projectId: "color-code-766b4",
+                storageBucket: "color-code-766b4.firebasestorage.app",
+                messagingSenderId: "22883895942",
+                appId: "1:22883895942:web:f986d7759111d2ed4b5f07",
+                measurementId: "G-33RVSM8DW8"
+            };
+
+            // Initialize Firebase
+            const app = initializeApp(firebaseConfig);
+            const analytics = getAnalytics(app);
+            let auth; // NEW: Declare auth here
+            let db; // NEW: Declare db here
+            
+            let authReadyResolve;
+            const authReadyPromise = new Promise(resolve => {
+                authReadyResolve = resolve;
+            });
+
+            // --- GET DOM REFERENCES ---
+            const loginBtn = document.getElementById('login-btn');
+            const logoutBtn = document.getElementById('logout-btn-home');
+            const logoutBtnGame = document.getElementById('logout-btn-game');
+            const myLessonsBtn = document.getElementById('my-lessons-btn');
+            const myLessonsModal = document.getElementById('my-lessons-modal');
+            const myLessonsList = document.getElementById('my-lessons-list');
+            const closeLessonsModalBtn = document.getElementById('close-lessons-modal');
+            const saveLessonBtn = document.getElementById('save-lesson-btn');
+            const saveLessonModal = document.getElementById('save-lesson-modal');
+            const saveLessonModalCancel = document.getElementById('save-lesson-modal-cancel');
+            const saveLessonModalSave = document.getElementById('save-lesson-modal-save');
+            const lessonNameInput = document.getElementById('lesson-name-input');
+
+            const shareLinkModal = document.getElementById('share-link-modal');
+            const shareLinkInput = document.getElementById('share-link-input');
+            const copyLinkBtn = document.getElementById('copy-link-btn');
+            const closeShareModalBtn = document.getElementById('close-share-modal');
+
+            const submissionsModal = document.getElementById('submissions-modal');
+            const closeSubmissionsModalBtn = document.getElementById('close-submissions-modal');
+            const submissionsList = document.getElementById('submissions-list');
+            const submissionsLessonName = document.getElementById('submissions-lesson-name');
+            const viewWorkModal = document.getElementById('view-work-modal');
+            const closeViewWorkModalBtn = document.getElementById('close-view-work-modal');
+            const viewWorkStudentName = document.getElementById('view-work-student-name');
+            const viewWorkGrid = document.getElementById('view-work-grid');
+            const viewWorkCanvas = document.getElementById('view-work-canvas');
+            const viewWorkLoader = document.getElementById('view-work-loader');
+            const viewWorkContent = document.getElementById('view-work-content');
+            
+            const viewWorkPrevSlide = document.getElementById('view-work-prev-slide');
+            const viewWorkNextSlide = document.getElementById('view-work-next-slide');
+            const viewWorkSlideCounter = document.getElementById('view-work-slide-counter');
+
+            const galleryBtn = document.getElementById('gallery-btn');
+            const galleryModal = document.getElementById('public-gallery-modal');
+            const closeGalleryModalBtn = document.getElementById('close-gallery-modal');
+            const galleryList = document.getElementById('public-gallery-list');
+
+            const settingsBtn = document.getElementById('settings-btn');
+            const settingsBtnGame = document.getElementById('settings-btn-game');
+            const settingsModal = document.getElementById('settings-modal');
+            const closeSettingsModalBtn = document.getElementById('close-settings-modal');
+            const apiKeyInput = document.getElementById('api-key-input');
+            const saveApiKeyBtn = document.getElementById('save-api-key-btn');
+            
+            const textEditModal = document.getElementById('text-edit-modal');
+            const textModalInput = document.getElementById('text-modal-input');
+            const textModalCancelBtn = document.getElementById('text-modal-cancel');
+            const textModalSaveBtn = document.getElementById('text-modal-save');
+            const textModalSizeDown = document.getElementById('text-modal-size-down');
+            const textModalSizeUp = document.getElementById('text-modal-size-up');
+            const textModalCurrentSize = document.getElementById('text-modal-current-size');
+            
+            const setPosModal = document.getElementById('set-pos-modal');
+            const setPosModalCancel = document.getElementById('set-pos-modal-cancel');
+            const setPosModalSave = document.getElementById('set-pos-modal-save');
+            
+            const tutorialBtn = document.getElementById('tutorial-btn');
+            const tutorialModal = document.getElementById('tutorial-modal');
+            const closeTutorialModalBtn = document.getElementById('close-tutorial-modal');
+            const closeTutorialModalFooterBtn = document.getElementById('close-tutorial-modal-footer');
+            
+            const galleryPrompt = document.getElementById('gallery-prompt');
+
+            // --- UI Helper Functions ---
+
+            function handleAuthError(error) {
+                console.error("Auth Sign-In Error:", error);
+            }
+
+            function showLoggedInUI(user) {
+                loginBtn.classList.add('hidden');
+                logoutBtn.classList.remove('hidden');
+                myLessonsBtn.classList.remove('hidden');
+                logoutBtnGame.classList.remove('hidden');
+                saveLessonBtn.classList.remove('hidden');
+                settingsBtn.classList.remove('hidden');
+                settingsBtnGame.classList.remove('hidden');
+            }
+
+            function showLoggedOutUI() {
+                loginBtn.classList.remove('hidden');
+                logoutBtn.classList.add('hidden');
+                myLessonsBtn.classList.add('hidden');
+                logoutBtnGame.classList.add('hidden');
+                saveLessonBtn.classList.add('hidden');
+                myLessonsList.innerHTML = '<p class="text-gray-500">Log in to see your saved lessons.</p>';
+                settingsBtn.classList.add('hidden');
+                settingsBtnGame.classList.add('hidden');
+            }
+
+            async function loadLessonSlides(lessonDocRef) {
+                const slidesCollectionPath = `${lessonDocRef.path}/slides`;
+                const q = query(collection(db, slidesCollectionPath));
+                const querySnapshot = await getDocs(q);
+
+                const slidesArray = [];
+                querySnapshot.forEach((slideDoc) => {
+                    const slide = slideDoc.data();
+                    slide.id = slideDoc.id;
+                    if (typeof slide.gridData === 'string') {
+                        slide.gridData = JSON.parse(slide.gridData);
+                    }
+                    if (typeof slide.initialIndiState === 'string') {
+                        // NEW: Indi state
+                        slide.initialIndiState = JSON.parse(slide.initialIndiState);
+                    }
+                    
+                    slidesArray.push({
+                        id: slide.id,
+                        instruction: slide.instruction,
+                        instructionFontSize: slide.instructionFontSize || 'text-3xl',
+                        // NEW: Indi state
+                        initialIndiState: slide.initialIndiState,
+                        gridRows: slide.gridRows,
+                        gridCols: slide.gridCols,
+                        gridData: slide.gridData
+                    });
+                });
+                
+                slidesArray.sort((a, b) => {
+                    const aIndex = parseInt(a.id.split('-')[1], 10);
+                    const bIndex = parseInt(b.id.split('-')[1], 10);
+                    return aIndex - bIndex;
+                });
+
+                return slidesArray;
+            }
+
+            async function deleteCollection(collectionRef) {
+                const q = query(collectionRef);
+                const snapshot = await getDocs(q);
+                if (snapshot.size === 0) return;
+                const deletePromises = [];
+                snapshot.forEach(doc => {
+                    deletePromises.push(deleteDoc(doc.ref));
+                });
+                await Promise.all(deletePromises);
+            }
+
+
+            // --- FIREBASE INITIALIZATION ---
+            try {
+                // app = initializeApp(firebaseConfig); // REMOVED: 'app' is already a global constant
+                auth = getAuth(app); // UPDATED: Assign to the 'let auth'
+                db = getFirestore(app); // UPDATED: Assign to the 'let db'
+                setLogLevel('Debug');
+
+                window.firebaseServices = { db, appId, getDoc, doc, addDoc, collection, getAuth: () => auth, getDB: () => db, getApiKey, loadLessonSlides, getAuthReadyPromise: () => authReadyPromise };
+
+                // --- FIREBASE AUTHENTICATION ---
+                onAuthStateChanged(auth, (user) => {
+                    if (user) {
+                        console.log("User is logged in:", user.uid);
+                        currentUserId = user.uid;
+                        showLoggedInUI(user);
+                        loadUserLessons(user.uid);
+                        authReadyResolve(user.uid); 
+                    } else {
+                        console.log("User is logged out.");
+                        currentUserId = null;
+                        showLoggedOutUI(); 
+
+                        if (studentLessonId_head) {
+                            console.log("Student lesson detected, signing in anonymously...");
+                            const authPromise = (typeof __initial_auth_token !== 'undefined' && __initial_auth_token)
+                                ? signInWithCustomToken(auth, __initial_auth_token)
+                                : signInAnonymously(auth);
+                            
+                            authPromise.catch(err => {
+                                handleAuthError(err);
+                                authReadyResolve(null);
+                            });
+                        } else {
+                            console.log("Teacher homepage, auth ready (no user).");
+                            authReadyResolve(null);
+                        }
+                    }
+                    updateGalleryButtonState();
+                });
+
+
+                // --- FIRESTORE DATABASE FUNCTIONS ---
+
+                function loadUserLessons(userId) {
+                    if (!userId) return;
+                    myLessonsList.innerHTML = '<p class="text-gray-500">Loading lessons...</p>';
+                    const lessonsCollectionPath = `artifacts/${appId}/users/${userId}/lessons`;
+                    const q = query(collection(db, lessonsCollectionPath));
+
+                    onSnapshot(q, (querySnapshot) => {
+                        lessonCache = [];
+                        if (querySnapshot.empty) {
+                            myLessonsList.innerHTML = '<p class="text-gray-500">You have no saved lessons yet.</p>';
+                            return;
+                        }
+
+                        myLessonsList.innerHTML = '';
+                        querySnapshot.forEach((doc) => {
+                            const lesson = doc.data();
+                            lesson.id = doc.id;
+                            lessonCache.push(lesson); 
+
+                            const lessonEl = document.createElement('div');
+                            lessonEl.className = "flex justify-between items-center p-3 bg-gray-100 rounded-lg";
+                            lessonEl.innerHTML = `
+                                <span class="font-semibold">${lesson.name || 'Untitled Lesson'}</span>
+                                <div>
+                                    <button class="load-lesson-btn bg-blue-500 hover:bg-blue-600 text-white text-sm font-bold py-1 px-3 rounded-md shadow" data-id="${lesson.id}">Load</button>
+                                    <button class="share-lesson-btn bg-purple-500 hover:bg-purple-600 text-white text-sm font-bold py-1 px-3 rounded-md shadow ml-2" data-id="${lesson.id}">Share</button>
+                                    <button class="view-submissions-btn bg-cyan-500 hover:bg-cyan-600 text-white text-sm font-bold py-1 px-3 rounded-md shadow ml-2 ${!lesson.sharedLessonId ? 'opacity-50 cursor-not-allowed' : ''}" 
+                                        ${!lesson.sharedLessonId ? 'disabled title="Share this lesson first to enable submissions"' : ''} 
+                                        data-shared-id="${lesson.sharedLessonId || ''}" 
+                                        data-lesson-name="${lesson.name || 'Untitled Lesson'}">Submissions</button>
+                                    <button class="publish-lesson-btn text-white text-sm font-bold py-1 px-3 rounded-md shadow ml-2 ${!lesson.sharedLessonId ? 'opacity-50 cursor-not-allowed bg-gray-400' : (lesson.isPublic ? 'bg-yellow-500 hover:bg-yellow-600' : 'bg-orange-500 hover:bg-orange-600')}" 
+                                        ${!lesson.sharedLessonId ? 'disabled title="Share this lesson first to enable publishing"' : ''} 
+                                        data-private-id="${lesson.id}" 
+                                        data-shared-id="${lesson.sharedLessonId || ''}">
+                                        ${lesson.isPublic ? 'Unpublish' : 'Publish'}
+                                    </button>
+                                    <button class="delete-lesson-btn bg-red-500 hover:bg-red-600 text-white text-sm font-bold py-1 px-3 rounded-md shadow ml-2" data-id="${lesson.id}">Delete</button>
+                                </div>
+                            `;
+                            myLessonsList.appendChild(lessonEl);
+                        });
+                    }, (error) => {
+                        console.error("Error loading lessons: ", error);
+                        myLessonsList.innerHTML = '<p class="text-red-500">Error loading lessons.</p>';
+                    });
+                }
+
+                async function saveLessonToFirestore(lessonName) {
+                    if (!currentUserId) {
+                        window.indiApp.showToast("You must be logged in to save a lesson.", 3000);
+                        return;
+                    }
+
+                    const lessonData = window.indiApp.getLessonData();
+                    const lessonsCollectionPath = `artifacts/${appId}/users/${currentUserId}/lessons`;
+                    const lessonDataToSave = JSON.parse(JSON.stringify(lessonData));
+                    
+                    try {
+                        console.log("Starting image compression before save...");
+                        for (const slide of lessonDataToSave) {
+                            if (slide.gridData) { 
+                                for (let r = 0; r < slide.gridData.length; r++) {
+                                    for (let c = 0; c < slide.gridData[r].length; c++) {
+                                        const cellData = slide.gridData[r][c];
+                                        if (cellData.type === 'image' && cellData.value && cellData.value.startsWith('data:image')) {
+                                            cellData.value = await resizeImage(cellData.value, 256, 256, 0.7);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        console.log("Image compression finished.");
+
+                        const docRef = await addDoc(collection(db, lessonsCollectionPath), {
+                            name: lessonName,
+                            gameMode: window.indiApp.getGameMode(),
+                            // NEW: Indi Character
+                            customIndiImageUrl: window.indiApp.getCustomIndiImage(),
+                            slideCount: lessonDataToSave.length,
+                            createdAt: new Date().toISOString(),
+                            isPublic: false,
+                            sharedLessonId: null
+                        });
+
+                        const slidePromises = lessonDataToSave.map((slide, index) => {
+                            const slideDocRef = doc(db, `${lessonsCollectionPath}/${docRef.id}/slides`, `slide-${index}`);
+                            
+                            const slideDataToSave = {
+                                instruction: slide.instruction,
+                                instructionFontSize: slide.instructionFontSize || 'text-3xl',
+                                gridRows: slide.gridRows,
+                                gridCols: slide.gridCols,
+                                gridData: JSON.stringify(slide.gridData), 
+                                // NEW: Indi State
+                                initialIndiState: JSON.stringify(slide.initialIndiState),
+                                index: index
+                            };
+                            return setDoc(slideDocRef, slideDataToSave);
+                        });
+
+                        await Promise.all(slidePromises);
+
+                        console.log("Lesson saved with ID: ", docRef.id);
+                        window.indiApp.showToast("Lesson saved online!");
+                        saveLessonModal.classList.add('hidden');
+                    } catch (e) {
+                        console.error("Error adding document: ", e);
+                        window.indiApp.showToast(`Error saving lesson: ${e.message}`, 3000);
+                    }
+                }
+
+                async function shareLesson(lessonId) {
+                    if (!currentUserId) {
+                        window.indiApp.showToast("You must be logged in to share a lesson.", 3000);
+                        return;
+                    }
+
+                    const publicCollectionPath = `artifacts/${appId}/public/data/shared-lessons`;
+                    const privateLessonRef = doc(db, `artifacts/${appId}/users/${currentUserId}/lessons/${lessonId}`);
+
+                    const lesson = lessonCache.find(l => l.id === lessonId);
+                    if (!lesson) {
+                        window.indiApp.showToast("Error: Lesson not found in cache.", 3000);
+                        return;
+                    }
+
+                    try {
+                        const docRef = await addDoc(collection(db, publicCollectionPath), {
+                            gameMode: lesson.gameMode,
+                            // NEW: Indi Image
+                            customIndiImageUrl: lesson.customIndiImageUrl || null,
+                            slideCount: lesson.slideCount,
+                            teacherId: currentUserId,
+                            originalName: lesson.name,
+                            sharedAt: new Date().toISOString(),
+                            isPublic: false
+                        });
+                        
+                        const privateSlidesRef = collection(db, `${privateLessonRef.path}/slides`);
+                        const publicSlidesCollectionRef = collection(db, `${docRef.path}/slides`);
+                        const privateSlides = await getDocs(privateSlidesRef);
+                        
+                        const copyPromises = [];
+                        privateSlides.forEach(slideDoc => {
+                            const publicSlideRef = doc(publicSlidesCollectionRef, slideDoc.id);
+                            copyPromises.push(setDoc(publicSlideRef, slideDoc.data()));
+                        });
+                        await Promise.all(copyPromises);
+
+                        await updateDoc(privateLessonRef, {
+                            sharedLessonId: docRef.id
+                        });
+
+                        const shareUrl = `${window.location.origin}${window.location.pathname}?lesson=${docRef.id}`;
+                        shareLinkInput.value = shareUrl;
+                        shareLinkModal.classList.remove('hidden');
+                        shareLinkInput.select();
+
+                    } catch (e) {
+                        console.error("Error sharing lesson: ", e);
+                        window.indiApp.showToast(`Error sharing lesson: ${e.message}`, 3000);
+                    }
+                }
+
+                async function viewSubmissions(sharedLessonId, lessonName) {
+                    submissionsLessonName.textContent = lessonName;
+                    submissionsList.innerHTML = '<p class="text-gray-500">Loading submissions...</p>';
+                    submissionsModal.classList.remove('hidden');
+                    
+                    try {
+                        const submissionsCollectionPath = `artifacts/${appId}/public/data/student-submissions`;
+                        const q = query(
+                            collection(db, submissionsCollectionPath),
+                            where("lessonId", "==", sharedLessonId)
+                        );
+                        const querySnapshot = await getDocs(q);
+
+                        if (querySnapshot.empty) {
+                            submissionsList.innerHTML = '<p class="text-gray-500">No submissions found for this lesson yet.</p>';
+                            return;
+                        }
+
+                        submissionsList.innerHTML = '';
+                        querySnapshot.forEach((doc) => {
+                            const submission = doc.data();
+                            const el = document.createElement('div');
+                            el.className = "flex justify-between items-center p-3 bg-gray-100 rounded-lg";
+                            el.innerHTML = `
+                                <span class="font-semibold">${submission.studentName || 'Anonymous'} (${new Date(submission.submittedAt).toLocaleDateString()})</span>
+                                <div>
+                                    <button class="view-work-btn bg-blue-500 hover:bg-blue-600 text-white text-sm font-bold py-1 px-3 rounded-md shadow" 
+                                        data-work='${submission.work}' 
+                                        data-student-name="${submission.studentName || 'Anonymous'}" 
+                                        data-shared-lesson-id="${sharedLessonId}">View Work</button>
+                                    <button class="delete-submission-btn bg-red-500 hover:bg-red-600 text-white text-sm font-bold py-1 px-3 rounded-md shadow ml-2" 
+                                        data-submission-id="${doc.id}">Delete</button>
+                                </div>
+                            `;
+                            submissionsList.appendChild(el);
+                        });
+                    } catch (e) {
+                        console.error("Error fetching submissions: ", e);
+                        submissionsList.innerHTML = `<p class="text-red-500">Error loading submissions: ${e.message}</p>`;
+                    }
+                }
+                
+                // --- NEW: Indi Color Definitions ---
+                const INDI_COLORS = {
+                    green: { name: 'Green (Go)', hex: '#16a34a', action: 'GO' },
+                    yellow: { name: 'Yellow (Slow)', hex: '#facc15', action: 'SLOW' },
+                    red: { name: 'Red (Stop)', hex: '#dc2626', action: 'STOP' },
+                    // MODIFIED: Swapped Pink/Purple and Cyan/Orange
+                    purple: { name: 'Purple (Celebrate)', hex: '#9333ea', action: 'SPIN' }, 
+                    blue: { name: 'Blue (Turn R 90°)', hex: '#2563eb', action: 'TURN_R_90' },
+                    cyan: { name: 'Cyan (Turn R 45°)', hex: '#0891b2', action: 'TURN_R_45' },
+                    orange: { name: 'Orange (Turn L 45°)', hex: '#f97316', action: 'TURN_L_45' },
+                    pink: { name: 'Pink (Turn L 90°)', hex: '#db2777', action: 'TURN_L_90' }
+                };
+                
+                // NEW: Render submission slide
+                // This now renders the student's grid AND simulates the path on it.
+                async function renderSubmissionSlide(slideIndex, lessonConfig, workData) {
+                    const slide = lessonConfig.lessonData[slideIndex];
+                    // VITAL: Use the student's gridData, not the original lesson's
+                    const studentGridData = workData[slideIndex] ? JSON.parse(workData[slideIndex]) : slide.gridData;
+                    
+                    const { gridRows, gridCols, initialIndiState: initialState } = slide;
+
+                    viewWorkSlideCounter.textContent = `Slide ${slideIndex + 1} / ${lessonConfig.lessonData.length}`;
+                    viewWorkPrevSlide.disabled = (slideIndex === 0);
+                    viewWorkNextSlide.disabled = (slideIndex === lessonConfig.lessonData.length - 1);
+                    viewWorkModal.dataset.currentVizIndex = slideIndex; 
+
+                    viewWorkGrid.innerHTML = ''; 
+                    viewWorkGrid.appendChild(viewWorkCanvas);
+                    viewWorkGrid.style.gridTemplateRows = `repeat(${gridRows}, 1fr)`;
+                    viewWorkGrid.style.gridTemplateColumns = `repeat(${gridCols}, 1fr)`;
+
+                    for (let r = 0; r < gridRows; r++) {
+                        for (let c = 0; c < gridCols; c++) {
+                            const cellData = studentGridData[r][c];
+                            const cell = document.createElement('div');
+                            cell.className = 'view-work-cell';
+
+                            if (cellData.type === 'image') {
+                                cell.innerHTML = `<img src="${cellData.value}" />`;
+                            } else if (cellData.type === 'text') {
+                                const fontSize = cellData.fontSize || 16;
+                                cell.innerHTML = `<div class="view-work-cell-text" style="font-size: ${Math.max(fontSize / 2, 8)}px;">${cellData.value}</div>`;
+                            } else if (cellData.type === 'color') {
+                                // NEW: Show color tile
+                                const colorHex = INDI_COLORS[cellData.value]?.hex || '#cccccc';
+                                cell.style.backgroundColor = colorHex;
+                            }
+                            viewWorkGrid.appendChild(cell);
+                        }
+                    }
+                    
+                    const rect = viewWorkGrid.getBoundingClientRect();
+                    const canvas = viewWorkCanvas;
+                    canvas.width = rect.width;
+                    canvas.height = rect.height;
+                    const ctx = canvas.getContext('2d');
+                    
+                    // --- Draw Path Simulation ---
+                    await new Promise(resolve => requestAnimationFrame(resolve));
+                    
+                    const cellWidth = canvas.width / gridCols;
+                    const cellHeight = canvas.height / gridRows;
+
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    ctx.strokeStyle = '#FF0000'; 
+                    ctx.lineWidth = 3;
+                    ctx.lineCap = 'round';
+                    ctx.lineJoin = 'round';
+
+                    let pathSimState = { ...initialState };
+                    let pathHistory = [{ ...pathSimState }];
+                    
+                    ctx.beginPath();
+                    ctx.moveTo(pathSimState.col * cellWidth + cellWidth / 2, pathSimState.row * cellHeight + cellHeight / 2);
+
+                    // --- NEW: Indi Simulation Logic (mirrored from main app) ---
+                    let isSimulating = true;
+                    let safetyBreak = 0;
+                    const MAX_STEPS = 100;
+                    
+                    while (isSimulating && safetyBreak < MAX_STEPS) {
+                        safetyBreak++;
+                        let { row, col, dir } = pathSimState;
+                        
+                        // 1. Determine next tile coordinates
+                        let nextRow = row, nextCol = col;
+                        if (dir === 0) nextRow--; // N
+                        else if (dir === 1) { nextRow--; nextCol++; } // NE
+                        else if (dir === 2) nextCol++; // E
+                        else if (dir === 3) { nextRow++; nextCol++; } // SE
+                        else if (dir === 4) nextRow++; // S
+                        else if (dir === 5) { nextRow++; nextCol--; } // SW
+                        else if (dir === 6) nextCol--; // W
+                        else if (dir === 7) { nextRow--; nextCol--; } // NW
+                        
+                        // 2. Check for boundary collision
+                        if (nextRow < 0 || nextRow >= gridRows || nextCol < 0 || nextCol >= gridCols) {
+                            isSimulating = false;
+                            break; 
+                        }
+                        
+                        // 3. Get next cell data (from student's grid)
+                        const nextCell = studentGridData[nextRow][nextCol];
+                        let action = 'GO'; // Default for empty
+                        
+                        if (nextCell.type === 'color') {
+                            action = INDI_COLORS[nextCell.value]?.action || 'STOP';
+                        } else if (nextCell.type === 'image' || nextCell.type === 'text') {
+                            action = 'STOP'; // Hit an obstacle
+                        }
+
+                        // 4. Perform action
+                        let moved = false;
+                        switch (action) {
+                            case 'GO':
+                            case 'SLOW':
+                                pathSimState.row = nextRow;
+                                pathSimState.col = nextCol;
+                                moved = true;
+                                break;
+                            case 'STOP':
+                                isSimulating = false;
+                                break;
+                            case 'TURN_L_90': pathSimState.dir = (dir + 6) % 8; break; // -2
+                            case 'TURN_R_90': pathSimState.dir = (dir + 2) % 8; break; // +2
+                            case 'TURN_L_45': pathSimState.dir = (dir + 7) % 8; break; // -1
+                            case 'TURN_R_45': pathSimState.dir = (dir + 1) % 8; break; // +1
+                            case 'SPIN': pathSimState.dir = (dir + 4) % 8; break; // 180 turn for show
+                        }
+                        
+                        if (moved) {
+                            pathHistory.push({ ...pathSimState });
+                            ctx.lineTo(pathSimState.col * cellWidth + cellWidth / 2, pathSimState.row * cellHeight + cellHeight / 2);
+                        }
+                    }
+                    // --- End of Simulation Logic ---
+                    
+                    ctx.stroke();
+
+                    ctx.fillStyle = 'green';
+                    ctx.beginPath();
+                    ctx.arc(initialState.col * cellWidth + cellWidth / 2, initialState.row * cellHeight + cellHeight / 2, 5, 0, 2 * Math.PI);
+                    ctx.fill();
+                    
+                    if (pathHistory.length > 1) {
+                        const endState = pathHistory[pathHistory.length - 1];
+                        ctx.fillStyle = '#FF0000';
+                        ctx.beginPath();
+                        ctx.arc(endState.col * cellWidth + cellWidth / 2, endState.row * cellHeight + cellHeight / 2, 5, 0, 2 * Math.PI);
+                        ctx.fill();
+                    }
+                    
+                    viewWorkLoader.classList.add('hidden');
+                    viewWorkGrid.classList.remove('hidden');
+                    viewWorkSlideControls.classList.remove('hidden');
+                }
+
+
+                async function visualizeStudentWork(sharedLessonId, workString) {
+                    try {
+                        viewWorkGrid.innerHTML = ''; 
+                        viewWorkCanvas.getContext('2d').clearRect(0, 0, viewWorkCanvas.width, viewWorkCanvas.height);
+                        viewWorkLoader.classList.remove('hidden');
+                        viewWorkGrid.classList.add('hidden');
+                        viewWorkSlideControls.classList.add('hidden'); 
+
+                        const lessonDocPath = `artifacts/${appId}/public/data/shared-lessons/${sharedLessonId}`;
+                        const lessonDocRef = doc(db, lessonDocPath);
+                        const lessonDoc = await getDoc(lessonDocRef);
+
+                        if (!lessonDoc.exists()) throw new Error("Lesson not found.");
+                        
+                        const lessonMetadata = lessonDoc.data();
+                        const lessonData = await window.firebaseServices.loadLessonSlides(lessonDocRef);
+                        
+                        const lessonConfig = {
+                            gameMode: lessonMetadata.gameMode,
+                            // NEW: Indi Image
+                            customIndiImageUrl: lessonMetadata.customIndiImageUrl,
+                            lessonData: lessonData
+                        };
+                        
+                        // workData is now an array of gridData JSON strings
+                        const workData = JSON.parse(workString); 
+                        
+                        viewWorkModal.dataset.lessonConfig = JSON.stringify(lessonConfig);
+                        viewWorkModal.dataset.workData = workString; // Store the original string
+                        
+                        // NEW: Clear the text log
+                        viewWorkContent.textContent = "Simulation log will appear here. The grid above shows the student's submitted path. The red line shows the simulated result.";
+                        
+                        renderSubmissionSlide(0, lessonConfig, workData);
+
+                    } catch (e) {
+                        console.error("Error visualizing student work:", e);
+                        viewWorkContent.textContent = `Error: ${e.message}`;
+                        viewWorkLoader.classList.add('hidden');
+                    }
+                }
+
+                async function deleteSubmission(submissionId) {
+                    if (!currentUserId) {
+                        window.indiApp.showToast("You must be logged in.", 3000);
+                        return;
+                    }
+                    try {
+                        const submissionDocPath = `artifacts/${appId}/public/data/student-submissions/${submissionId}`;
+                        await deleteDoc(doc(db, submissionDocPath));
+                        window.indiApp.showToast("Submission deleted.", 2000);
+                        const button = submissionsList.querySelector(`button[data-submission-id="${submissionId}"]`);
+                        if (button) {
+                            button.closest('.flex.justify-between.items-center').remove();
+                        }
+                        if (submissionsList.children.length === 0) {
+                                submissionsList.innerHTML = '<p class="text-gray-500">No submissions found for this lesson yet.</p>';
+                        }
+                    } catch (e) {
+                        console.error("Error deleting submission:", e);
+                        window.indiApp.showToast(`Error deleting: ${e.message}`, 3000);
+                    }
+                }
+
+                async function toggleLessonPublic(privateId, sharedId, currentStatus) {
+                    if (!currentUserId) return;
+                    const newStatus = !currentStatus;
+                    const publicLessonRef = doc(db, `artifacts/${appId}/public/data/shared-lessons/${sharedId}`);
+                    const privateLessonRef = doc(db, `artifacts/${appId}/users/${currentUserId}/lessons/${privateId}`);
+                    try {
+                        await updateDoc(publicLessonRef, { isPublic: newStatus });
+                        await updateDoc(privateLessonRef, { isPublic: newStatus });
+                        window.indiApp.showToast(newStatus ? "Lesson published to gallery!" : "Lesson removed from gallery.");
+                    } catch (e) {
+                        console.error("Error updating public status:", e);
+                        window.indiApp.showToast(`Error: ${e.message}`, 3000);
+                    }
+                }
+
+                async function loadPublicGallery() {
+                    galleryList.innerHTML = '<p class="text-gray-500">Loading public lessons...</p>';
+                    try {
+                        const publicCollectionPath = `artifacts/${appId}/public/data/shared-lessons`;
+                        const q = query(
+                            collection(db, publicCollectionPath),
+                            where("isPublic", "==", true)
+                        );
+                        const querySnapshot = await getDocs(q);
+
+                        if (querySnapshot.empty) {
+                            galleryList.innerHTML = '<p class="text-gray-500">No public lessons found yet. Check back soon!</p>';
+                            galleryPrompt.classList.remove('hidden'); 
+                            return;
+                        }
+                        galleryPrompt.classList.add('hidden');
+                        galleryList.innerHTML = '';
+
+                        querySnapshot.forEach((doc) => {
+                            const lesson = doc.data();
+                            lesson.id = doc.id;
+                            const el = document.createElement('div');
+                            el.className = "flex justify-between items-center p-3 bg-gray-100 rounded-lg";
+                            let cloneBtnHTML = `
+                                <button class="clone-lesson-btn bg-green-500 hover:bg-green-600 text-white text-sm font-bold py-1 px-3 rounded-md shadow" 
+                                    data-public-id="${lesson.id}"
+                                    ${!currentUserId ? 'disabled title="Log in to clone this lesson" class="opacity-50 cursor-not-allowed"' : ''}>
+                                    Clone
+                                </button>`;
+                            
+                            let adminDeleteBtnHTML = '';
+                            if (currentUserId === ADMIN_USER_ID) {
+                                adminDeleteBtnHTML = `
+                                <button class="admin-delete-btn bg-red-700 hover:bg-red-800 text-white text-sm font-bold py-1 px-3 rounded-md shadow ml-2" 
+                                    data-public-id="${lesson.id}" 
+                                    title="Admin: Delete this public lesson (ID: ${lesson.id})">
+                                    Admin Delete
+                                </button>`;
+                            }
+
+                            el.innerHTML = `
+                                <span class="font-semibold">${lesson.originalName || 'Untitled Lesson'}</span>
+                                <div>${cloneBtnHTML}${adminDeleteBtnHTML}</div>
+                            `;
+                            galleryList.appendChild(el);
+                        });
+                    } catch (e) {
+                        console.error("Error fetching public gallery: ", e);
+                        galleryList.innerHTML = `<p class="text-red-500">Error loading gallery: ${e.message}</p>`;
+                    }
+                }
+
+                function updateGalleryButtonState() {
+                    const allCloneButtons = galleryList.querySelectorAll('.clone-lesson-btn');
+                    if (currentUserId) {
+                        allCloneButtons.forEach(btn => {
+                            btn.disabled = false;
+                            btn.title = "Clone to 'My Lessons'";
+                            btn.classList.remove('opacity-50', 'cursor-not-allowed');
+                        });
+                        galleryPrompt.classList.add('hidden');
+                    } else {
+                        allCloneButtons.forEach(btn => {
+                            btn.disabled = true;
+                            btn.title = "Log in to clone this lesson";
+                            btn.classList.add('opacity-50', 'cursor-not-allowed');
+                        });
+                    }
+                }
+
+                async function cloneLesson(publicId) {
+                    if (!currentUserId) {
+                        window.indiApp.showToast("Please log in to clone lessons.", 3000);
+                        return;
+                    }
+
+                    try {
+                        const publicLessonRef = doc(db, `artifacts/${appId}/public/data/shared-lessons/${publicId}`);
+                        const publicDoc = await getDoc(publicLessonRef);
+                        if (!publicDoc.exists()) throw new Error("Public lesson not found.");
+
+                        const publicLesson = publicDoc.data();
+                        const privateCollectionPath = `artifacts/${appId}/users/${currentUserId}/lessons`;
+
+                        const docRef = await addDoc(collection(db, privateCollectionPath), {
+                            name: `(Clone) ${publicLesson.originalName || 'Untitled Lesson'}`,
+                            gameMode: publicLesson.gameMode,
+                            // NEW: Indi Image
+                            customIndiImageUrl: publicLesson.customIndiImageUrl || null,
+                            slideCount: publicLesson.slideCount,
+                            createdAt: new Date().toISOString(),
+                            clonedFrom: publicId,
+                            isPublic: false,
+                            sharedLessonId: null
+                        });
+                        
+                        const publicSlidesRef = collection(db, `${publicLessonRef.path}/slides`);
+                        const privateSlidesCollectionRef = collection(db, `${privateCollectionPath}/${docRef.id}/slides`);
+                        const publicSlides = await getDocs(publicSlidesRef);
+                        
+                        const copyPromises = [];
+                        publicSlides.forEach(slideDoc => {
+                            const privateSlideRef = doc(privateSlidesCollectionRef, slideDoc.id);
+                            copyPromises.push(setDoc(privateSlideRef, slideDoc.data()));
+                        });
+                        await Promise.all(copyPromises);
+
+                        window.indiApp.showToast("Lesson cloned! It's now in 'My Lessons'.");
+                        galleryModal.classList.add('hidden');
+                    } catch (e) {
+                        console.error("Error cloning lesson:", e);
+                        window.indiApp.showToast(`Error cloning lesson: ${e.message}`, 3000);
+                    }
+                }
+
+                async function deletePublicLesson(publicLessonId) {
+                    if (currentUserId !== ADMIN_USER_ID) {
+                        window.indiApp.showToast("This action is for admins only.", 3000);
+                        return;
+                    }
+                    try {
+                        const publicLessonRef = doc(db, `artifacts/${appId}/public/data/shared-lessons/${publicLessonId}`);
+                        const publicDoc = await getDoc(publicLessonRef);
+                        if (!publicDoc.exists()) throw new Error("Public lesson not found.");
+                        
+                        const publicSlidesRef = collection(db, `${publicLessonRef.path}/slides`);
+                        await deleteCollection(publicSlidesRef);
+                        await deleteDoc(publicLessonRef);
+                        
+                        window.indiApp.showToast("Admin: Public lesson successfully deleted.");
+                        loadPublicGallery();
+                    } catch (e) {
+                        console.error("Error during admin delete:", e);
+                        window.indiApp.showToast(`Error deleting lesson: ${e.message}`, 3000);
+                    }
+                }
+
+                async function deleteLesson(lessonId) {
+                    if (!currentUserId) return;
+                    const lesson = lessonCache.find(l => l.id === lessonId);
+                    
+                    if (lesson && lesson.sharedLessonId) {
+                        const publicLessonRef = doc(db, `artifacts/${appId}/public/data/shared-lessons/${lesson.sharedLessonId}`);
+                        const publicSlidesRef = collection(db, `${publicLessonRef.path}/slides`);
+                        try {
+                            await deleteCollection(publicSlidesRef);
+                            await deleteDoc(publicLessonRef);
+                            window.indiApp.showToast("Public copy deleted.", 2000);
+                        } catch (e) {
+                            console.error("Error deleting public lesson/slides, proceeding with private delete:", e);
+                        }
+                    }
+
+                    const privateLessonRef = doc(db, `artifacts/${appId}/users/${currentUserId}/lessons/${lessonId}`);
+                    const privateSlidesRef = collection(db, `${privateLessonRef.path}/slides`);
+                    try {
+                        await deleteCollection(privateSlidesRef);
+                        await deleteDoc(privateLessonRef);
+                        window.indiApp.showToast("Lesson deleted.");
+                    } catch (e) {
+                        console.error("Error deleting document: ", e);
+                    }
+                }
+
+                async function loadSpecificLesson(lessonId) {
+                    const lessonMetadata = lessonCache.find(l => l.id === lessonId);
+                    if (!lessonMetadata) {
+                        console.error("Could not find lesson in cache.");
+                        return;
+                    }
+                    const lessonDocRef = doc(db, `artifacts/${appId}/users/${currentUserId}/lessons/${lessonId}`);
+                    try {
+                        const lessonData = await window.firebaseServices.loadLessonSlides(lessonDocRef);
+                        const fullLessonConfig = {
+                            gameMode: lessonMetadata.gameMode,
+                            // NEW: Indi Image
+                            customIndiImageUrl: lessonMetadata.customIndiImageUrl,
+                            lessonData: lessonData
+                        };
+                        window.indiApp.loadSavedLesson(fullLessonConfig);
+                        myLessonsModal.classList.add('hidden');
+                    } catch(e) {
+                        console.error("Error loading lesson slides:", e);
+                        window.indiApp.showToast("Error loading lesson details.", 3000);
+                    }
+                }
+
+                async function saveApiKey() {
+                    if (!currentUserId) return;
+                    const key = apiKeyInput.value.trim();
+                    if (!key) {
+                        window.indiApp.showToast("Please enter an API key.", 2000);
+                        return;
+                    }
+                    const encodedKey = btoa(key);
+                    const settingsDocPath = `artifacts/${appId}/users/${currentUserId}/settings/main`;
+                    try {
+                        await setDoc(doc(db, settingsDocPath), { geminiApiKey: encodedKey }, { merge: true });
+                        window.indiApp.showToast("API Key saved securely!");
+                        settingsModal.classList.add('hidden');
+                    } catch (e) {
+                        console.error("Error saving API key:", e);
+                        window.indiApp.showToast("Error saving key.", 2000);
+                    }
+                }
+
+                async function getApiKey() {
+                    if (!currentUserId) return null;
+                    const settingsDocPath = `artifacts/${appId}/users/${currentUserId}/settings/main`;
+                    try {
+                        const docSnap = await getDoc(doc(db, settingsDocPath));
+                        if (docSnap.exists() && docSnap.data().geminiApiKey) {
+                            return atob(docSnap.data().geminiApiKey);
+                        }
+                        return null;
+                    } catch (e) {
+                        console.error("Error fetching API key:", e);
+                        return null;
+                    }
+                }
+
+                // --- FIREBASE-RELATED EVENT LISTENERS ---
+                loginBtn.addEventListener('click', async () => {
+                    const provider = new GoogleAuthProvider();
+                    try {
+                        await signInWithPopup(auth, provider);
+                    } catch (error) {
+                        console.error("Login Error:", error);
+                        window.indiApp.showToast(`Login failed: ${error.message}`, 3000);
+                    }
+                });
+
+                const handleLogout = async () => {
+                    try {
+                        await signOut(auth);
+                        window.location.reload();
+                    } catch (error) {
+                        console.error("Logout Error:", error);
+                    }
+                };
+                logoutBtn.addEventListener('click', handleLogout);
+                logoutBtnGame.addEventListener('click', handleLogout);
+                
+                tutorialBtn.addEventListener('click', () => tutorialModal.classList.remove('hidden'));
+                closeTutorialModalBtn.addEventListener('click', () => tutorialModal.classList.add('hidden'));
+                closeTutorialModalFooterBtn.addEventListener('click', () => tutorialModal.classList.add('hidden'));
+
+                myLessonsBtn.addEventListener('click', () => myLessonsModal.classList.remove('hidden'));
+                closeLessonsModalBtn.addEventListener('click', () => myLessonsModal.classList.add('hidden'));
+
+                saveLessonBtn.addEventListener('click', () => {
+                    lessonNameInput.value = `My Lesson ${lessonCache.length + 1}`;
+                    saveLessonModal.classList.remove('hidden');
+                    lessonNameInput.focus();
+                });
+                saveLessonModalCancel.addEventListener('click', () => saveLessonModal.classList.add('hidden'));
+                saveLessonModalSave.addEventListener('click', () => {
+                    const lessonName = lessonNameInput.value.trim();
+                    if (lessonName) {
+                        saveLessonToFirestore(lessonName);
+                    } else {
+                        window.indiApp.showToast("Please enter a name for your lesson.", 2000);
+                    }
+                });
+
+                myLessonsList.addEventListener('click', (e) => {
+                    const target = e.target;
+                    if (target.classList.contains('load-lesson-btn')) {
+                        loadSpecificLesson(target.dataset.id);
+                    } else if (target.classList.contains('delete-lesson-btn')) {
+                        deleteLesson(target.dataset.id);
+                    } else if (target.classList.contains('share-lesson-btn')) {
+                        shareLesson(target.dataset.id);
+                    } else if (target.classList.contains('view-submissions-btn')) {
+                        viewSubmissions(target.dataset.sharedId, target.dataset.lessonName);
+                    } else if (target.classList.contains('publish-lesson-btn')) {
+                        const currentStatus = target.textContent === 'Unpublish';
+                        toggleLessonPublic(target.dataset.privateId, target.dataset.sharedId, currentStatus);
+                    }
+                });
+
+                closeShareModalBtn.addEventListener('click', () => shareLinkModal.classList.add('hidden'));
+
+                copyLinkBtn.addEventListener('click', () => {
+                    shareLinkInput.select();
+                    try {
+                        document.execCommand('copy'); 
+                        window.indiApp.showToast("Link copied to clipboard!", 2000);
+                    } catch (err) {
+                        console.error('Failed to copy: ', err);
+                        window.indiApp.showToast("Failed to copy link.", 2000);
+                    }
+                });
+
+                closeSubmissionsModalBtn.addEventListener('click', () => submissionsModal.classList.add('hidden'));
+
+                submissionsList.addEventListener('click', (e) => {
+                    if (e.target.classList.contains('view-work-btn')) {
+                        const { studentName, work, sharedLessonId } = e.target.dataset;
+                        viewWorkStudentName.textContent = `${studentName}'s Submitted Work`;
+                        viewWorkGrid.innerHTML = '';
+                        viewWorkCanvas.getContext('2d').clearRect(0, 0, viewWorkCanvas.width, viewWorkCanvas.height);
+                        viewWorkLoader.classList.remove('hidden');
+                        viewWorkGrid.classList.add('hidden');
+                        viewWorkModal.classList.remove('hidden');
+                        visualizeStudentWork(sharedLessonId, work);
+                    }
+                    else if (e.target.classList.contains('delete-submission-btn')) {
+                        const submissionId = e.target.dataset.submissionId;
+                        deleteSubmission(submissionId);
+                    }
+                });
+
+                closeViewWorkModalBtn.addEventListener('click', () => viewWorkModal.classList.add('hidden'));
+                
+                const handleVizNavigation = (direction) => {
+                    const currentIndex = parseInt(viewWorkModal.dataset.currentVizIndex, 10);
+                    const lessonConfig = JSON.parse(viewWorkModal.dataset.lessonConfig);
+                    const workData = JSON.parse(viewWorkModal.dataset.workData);
+                    let newIndex = currentIndex + direction;
+                    if (newIndex >= 0 && newIndex < lessonConfig.lessonData.length) {
+                        renderSubmissionSlide(newIndex, lessonConfig, workData);
+                    }
+                };
+                viewWorkPrevSlide.addEventListener('click', () => handleVizNavigation(-1));
+                viewWorkNextSlide.addEventListener('click', () => handleVizNavigation(1));
+
+
+                galleryBtn.addEventListener('click', () => {
+                    galleryModal.classList.remove('hidden');
+                    loadPublicGallery();
+                });
+                closeGalleryModalBtn.addEventListener('click', () => galleryModal.classList.add('hidden'));
+
+                galleryList.addEventListener('click', (e) => {
+                    if (e.target.classList.contains('clone-lesson-btn')) {
+                        cloneLesson(e.target.dataset.publicId);
+                    }
+                    else if (e.target.classList.contains('admin-delete-btn')) {
+                        deletePublicLesson(e.target.dataset.publicId);
+                    }
+                });
+
+                const openSettings = async () => {
+                    apiKeyInput.value = '';
+                    const key = await getApiKey();
+                    if (key) apiKeyInput.value = key;
+                    settingsModal.classList.remove('hidden');
+                    apiKeyInput.focus();
+                };
+                settingsBtn.addEventListener('click', openSettings);
+                settingsBtnGame.addEventListener('click', openSettings);
+
+                closeSettingsModalBtn.addEventListener('click', () => settingsModal.classList.add('hidden'));
+                saveApiKeyBtn.addEventListener('click', saveApiKey);
+
+            } catch (e) {
+                console.error("Firebase initialization failed:", e);
+                document.querySelectorAll('.auth-required').forEach(el => el.classList.add('hidden'));
+            }
+
+        });
+    </script>
+    <style>
+        body, html {
+            height: 100%;
+            overflow-y: auto; 
+            overflow-x: hidden; 
+            font-family: 'Inter', sans-serif;
+        }
+        
+        #grid-container {
+            display: grid;
+            position: relative;
+            border: 2px solid #333;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            aspect-ratio: 1 / 1;
+            max-width: 100%;
+            max-height: 100%;
+        }
+        .grid-cell {
+            width: 100%;
+            height: 100%;
+            border: 1px solid #ccc;
+            box-sizing: border-box;
+            background-size: cover;
+            background-position: center;
+            background-repeat: no-repeat;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            color: #333;
+            overflow: hidden;
+            position: relative;
+            transition: transform 0.2s ease-in-out, opacity 0.2s ease-in-out, background-color 0.2s;
+            cursor: pointer; /* NEW: All cells are clickable to stamp colors */
+        }
+        .grid-cell.dragging {
+            opacity: 0.4;
+            transform: scale(0.9);
+        }
+
+        /* Simplified hover states */
+        .grid-cell:not(.student-mode):hover { background-color: #ecfeff; }
+        
+        /* NEW: Student can't change image/text tiles */
+        .grid-cell.student-mode.has-image,
+        .grid-cell.student-mode.has-text {
+            cursor: not-allowed;
+            opacity: 0.9;
+        }
+        
+        .grid-cell.image-mode.has-image:not(.student-mode),
+        .grid-cell.ai-mode.has-image:not(.student-mode),
+        .grid-cell.unbox-mode.has-image:not(.student-mode),
+        .grid-cell.text-mode.has-text:not(.student-mode),
+        .grid-cell.unbox-mode.has-text:not(.student-mode) { cursor: grab; }
+        
+        .grid-cell.image-mode.has-image:not(.student-mode):active,
+        .grid-cell.ai-mode.has-image:not(.student-mode):active,
+        .grid-cell.unbox-mode.has-image:not(.student-mode):active,
+        .grid-cell.text-mode.has-text:not(.student-mode):active,
+        .grid-cell.unbox-mode.has-text:not(.student-mode):active { cursor: grabbing; }
+
+
+        .grid-cell.selected {
+            border: 3px solid #0288d1;
+            box-shadow: 0 0 10px #0288d1;
+        }
+        .grid-cell img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            pointer-events: none;
+        }
+        .grid-cell .cell-text {
+            padding: 5%;
+            text-align: center;
+            word-break: break-word;
+            transition: font-size 0.2s ease-in-out;
+            user-select: none;
+            pointer-events: none;
+        }
+
+        /* NEW: Indi robot style */
+        #indi-robot {
+            position: absolute;
+            background-size: 80%;
+            background-repeat: no-repeat;
+            background-position: center;
+            transition: top 0.3s ease-in-out, left 0.3s ease-in-out, transform 0.3s ease-in-out;
+            z-index: 10;
+            /* SVG for a simple top-down car */
+            background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg transform='rotate(90 50 50)'%3E%3Cpath d='M30,10 C35,5 65,5 70,10 L85,30 C90,35 90,65 85,70 L70,90 C65,95 35,95 30,90 L15,70 C10,65 10,35 15,30 Z' fill='%233B82F6' stroke='%231E3A8A' stroke-width='3'/%3E%3Cpath d='M30,20 L70,20 L80,30 L70,40 L30,40 L20,30 Z' fill='%23BFDBFE'/%3E%3Cpath d='M30,60 L70,60 L80,70 L70,80 L30,80 L20,70 Z' fill='%23BFDBFE'/%3E%3Cpath d='M45,15 L55,15 L55,45 L45,45 Z' fill='%23FDE047'/%3E%3Cpath d='M45,55 L55,55 L55,85 L45,85 Z' fill='%23FDE047'/%3E%3C/g%3E%3C/svg%3E");
+        }
+
+        .command-btn, .slide-btn, .color-palette-btn { /* NEW: Added palette btn */
+            transition: all 0.15s ease-out;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+        }
+        .command-btn:active, .slide-btn:active, .color-palette-btn:active { /* NEW: Added palette btn */
+            transform: translateY(2px);
+            box-shadow: 0 2px 3px rgba(0,0,0,0.1);
+        }
+        /* NEW: Style for the selected color */
+        .color-palette-btn.selected-color {
+            transform: scale(1.1);
+            border: 4px solid #0288d1;
+            box-shadow: 0 0 15px #0288d1;
+        }
+
+        #path-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 5;
+        }
+
+        /* --- VIZ: Added styles for the new visualizer modal --- */
+        #view-work-grid {
+            display: grid;
+            position: relative;
+            border: 2px solid #666;
+            background-color: #f9f9f9;
+            width: 100%;
+            aspect-ratio: 1 / 1;
+        }
+        #view-work-grid > canvas { 
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 5;
+        }
+        .view-work-cell {
+            width: 100%;
+            height: 100%;
+            border: 1px solid #ccc;
+            box-sizing: border-box;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            position: relative;
+        }
+        .view-work-cell img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        .view-work-cell-text {
+            padding: 2%;
+            text-align: center;
+            word-break: break-word;
+            font-weight: bold;
+            color: #333;
+        }
+        @media (min-width: 1024px) {
+            #game-page > .flex-col {
+                height: calc(100vh - 2rem);
+            }
+        }
+        
+        @media (max-width: 1023px) and (orientation: landscape) {
+            #game-page {
+                padding: 0.5rem;
+            }
+            #game-page > .flex-col {
+                height: calc(100vh - 1rem);
+                min-height: 0;
+            }
+            #game-page .lg\:w-1\/2 {
+                height: 65vh;
+                min-height: 0;
+            }
+            #game-page .lg\:w-1\/4 {
+                height: 35vh;
+                overflow-y: auto;
+            }
+            #game-page .flex-grow.flex.items-center.justify-center {
+                height: 100%;
+            }
+        }
+        .tutorial-details summary {
+            cursor: pointer;
+            list-style: none;
+            padding: 1rem 0;
+            border-bottom: 1px solid #ddd;
+            font-weight: 600;
+            color: #1f2937;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .tutorial-details summary::-webkit-details-marker { display: none; }
+        .tutorial-details summary::after {
+            content: '►';
+            margin-left: 0.5rem;
+            transition: transform 0.2s;
+        }
+        .tutorial-details[open] summary::after { content: '▼'; }
+        .tutorial-content {
+            padding: 0.5rem 0 1rem 1rem;
+            border-bottom: 1px solid #ddd;
+        }
+        .tutorial-content ul {
+            padding-left: 1rem;
+            margin-top: 0.5rem;
+        }
+        
+        @keyframes bounce-right {
+            0%, 100% { transform: translateX(0); }
+            50% { transform: translateX(5px); }
+        }
+        #gallery-cta-container {
+            position: absolute;
+            top: 1rem;
+            left: 1rem; 
+            z-index: 20;
+        }
+        #gallery-prompt {
+            background-color: #fef3c7;
+            color: #b45309; 
+            padding: 0.5rem 1rem;
+            border-radius: 0.5rem;
+            font-size: 0.875rem;
+            font-weight: 600;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            position: relative;
+        }
+        #gallery-prompt::before {
+            content: '';
+            position: absolute;
+            right: 100%;
+            top: 50%;
+            width: 0;
+            height: 0;
+            border-top: 8px solid transparent;
+            border-bottom: 8px solid transparent;
+            border-right: 8px solid #fef3c7;
+            transform: translateY(-50%);
+        }
+        .bounce-arrow {
+            color: #ef4444;
+            font-size: 1.5rem;
+            animation: bounce-right 1s infinite;
+        }
+
+        /* NEW: Simulation Log Style */
+        #simulation-log {
+            font-family: monospace;
+            font-size: 0.875rem;
+            line-height: 1.25rem;
+            color: #374151;
+        }
+        #simulation-log p {
+            border-bottom: 1px solid #e5e7eb;
+            padding-bottom: 4px;
+            margin-bottom: 4px;
+        }
+        #simulation-log p.error {
+            color: #dc2626;
+            font-weight: bold;
+        }
+        #simulation-log p.success {
+            color: #16a34a;
+            font-weight: bold;
+        }
+    </style>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body class="bg-gray-100 flex flex-col items-center justify-center h-screen overflow-hidden">
+
+    <!-- Homepage View -->
+    <div id="home-page" class="w-full max-w-lg mx-auto text-center p-4">
+        
+        <div id="gallery-cta-container" class="flex items-center space-x-2">
+            <button id="gallery-btn" class="bg-teal-600 hover:bg-teal-500 text-white font-extrabold py-3 px-5 rounded-lg shadow-xl transition duration-200 transform hover:scale-105">
+                Browse Gallery
+            </button>
+            <div id="gallery-prompt-visual" class="hidden sm:flex items-center space-x-1 pointer-events-none">
+                 <div class="bounce-arrow">&#8592;</div>
+                <div id="gallery-prompt">Explore Lessons!</div>
+            </div>
+        </div>
+
+        <div class="absolute top-4 right-4 flex gap-2">
+            <button id="tutorial-btn" class="bg-gray-400 hover:bg-gray-500 text-white font-bold py-2 px-4 rounded-lg shadow-md">Tutorial</button>
+            <button id="settings-btn" class="hidden auth-required bg-gray-700 hover:bg-gray-800 text-white font-bold py-2 px-4 rounded-lg shadow-md">Settings</button>
+            <button id="login-btn" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg shadow-md">Teacher Login</button>
+            <button id="my-lessons-btn" class="hidden auth-required bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg shadow-md">My Lessons</button>
+            <button id="logout-btn-home" class="hidden auth-required bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Logout</button>
+        </div>
+
+        <!-- NEW TITLE -->
+        <h1 class="text-4xl font-bold text-blue-800 mb-6 mt-16">Indi Mat Generator</h1>
+        <p1 class="text-2xl font-bold text-gray-800 mb-6 mt-16">Unboxing CT</p1>
+
+        <div class="bg-white p-8 rounded-lg shadow-lg">
+            <div class="grid grid-cols-2 gap-4 mb-4">
+                <div>
+                    <label for="rows-input" class="block text-sm font-medium text-gray-700 mb-1">Rows (1-10):</label>
+                    <input type="number" id="rows-input" value="8" min="1" max="10" class="shadow-sm appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline">
+                </div>
+                <div>
+                    <label for="cols-input" class="block text-sm font-medium text-gray-700 mb-1">Cols (1-10):</label>
+                    <input type="number" id="cols-input" value="8" min="1" max="10" class="shadow-sm appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline">
+                </div>
+            </div>
+
+             <div class="grid grid-cols-2 gap-4 mb-6">
+                <div>
+                    <label for="start-dir-select" class="block text-sm font-medium text-gray-700 mb-1">Start Direction:</label>
+                    <select id="start-dir-select" class="shadow-sm appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline">
+                        <!-- NEW: 8 Directions -->
+                        <option value="0">Up (N)</option>
+                        <option value="1">Up-Right (NE)</option>
+                        <option value="2">Right (E)</option>
+                        <option value="3">Down-Right (SE)</option>
+                        <option value="4">Down (S)</option>
+                        <option value="5">Down-Left (SW)</option>
+                        <option value="6">Left (W)</option>
+                        <option value="7">Up-Left (NW)</option>
+                    </select>
+                </div>
+                <div>
+                    <!-- NEW: Indi Character -->
+                    <label for="change-indi-btn" class="block text-sm font-medium text-gray-700 mb-1">Custom Character:</label>
+                    <button id="change-indi-btn" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-2 px-4 rounded-lg shadow-md text-sm">Upload Image</button>
+                    <input type="file" id="indi-upload-input" class="hidden" accept="image/*">
+                    <p id="indi-status" class="text-xs text-gray-500 mt-1 truncate">Default car</p>
+                </div>
+            </div>
+
+            <div class="flex flex-col gap-4">
+                <div class="flex flex-wrap sm:flex-nowrap gap-4">
+                    <button id="start-image-btn" class="w-full sm:flex-1 bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-4 rounded-lg shadow-md">Start Image Lesson</button>
+                    <button id="start-text-btn" class="w-full sm:flex-1 bg-sky-500 hover:bg-sky-600 text-white font-bold py-3 px-4 rounded-lg shadow-md">Start Text Lesson</button>
+                    <button id="start-ai-btn" class="w-full sm:flex-1 bg-purple-500 hover:bg-purple-600 text-white font-bold py-3 px-4 rounded-lg shadow-md">Start AI Lesson</button>
+                </div>
+                <button id="start-unbox-btn" class="w-full bg-cyan-500 hover:bg-cyan-600 text-white font-bold py-3 px-4 rounded-lg shadow-md">Start UNBOX Lesson (Image+Text+AI)</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Game View (Initially Hidden) -->
+    <div id="game-page" class="w-full max-w-7xl mx-auto hidden h-full p-4">
+        <div class="flex flex-col lg:flex-row gap-4 h-full">
+
+            <!-- Column 1: Grid Section -->
+            <div class="w-full lg:w-1/2 h-3/5 lg:h-full flex flex-col">
+                 <div class="absolute top-2 right-2 z-20 flex gap-2">
+                    <button id="settings-btn-game" class="hidden auth-required bg-gray-700 hover:bg-gray-800 text-white font-bold py-2 px-4 rounded-lg shadow-md">Settings</button>
+                    <button id="logout-btn-game" class="hidden auth-required bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Logout</button>
+                 </div>
+                 <div class="flex items-center gap-2 mb-4 shrink-0">
+                    <button id="instruction-size-down" class="bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold w-10 h-10 rounded-lg shadow-md flex items-center justify-center shrink-0 teacher-only">-</button>
+                    <textarea id="instruction-input" class="flex-grow w-0 text-3xl font-bold text-center text-gray-800 p-2 rounded-lg resize-none h-24"></textarea>
+                    <button id="instruction-size-up" class="bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold w-10 h-10 rounded-lg shadow-md flex items-center justify-center shrink-0 teacher-only">+</button>
+                     <button id="read-aloud-btn" class="bg-sky-500 hover:bg-sky-600 text-white font-bold w-10 h-10 rounded-lg shadow-md flex items-center justify-center shrink-0 ml-2">
+                        <svg id="read-aloud-icon" class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072M12 4.01v.01m0 16v.01m8.071-8.071h.01M3.929 12h.01M19.071 4.929l-.01.01M4.929 19.071l-.01.01M18 12a6 6 0 11-12 0 6 6 0 0112 0z"></path></svg>
+                        <svg id="read-aloud-spinner" class="w-6 h-6 animate-spin hidden" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                           <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                           <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                         </svg>
+                     </button>
+                 </div>
+                <div class="flex-grow flex items-center justify-center overflow-hidden min-h-0 p-2">
+                    <div id="grid-container" class="w-full lg:w-auto lg:h-full">
+                        <canvas id="path-canvas"></canvas>
+                        <!-- NEW: Indi Robot ID -->
+                        <div id="indi-robot"></div>
+                    </div>
+                </div>
+                <div id="slide-controls" class="mt-4 p-4 bg-gray-200 rounded-lg flex items-center justify-center gap-4 flex-wrap shrink-0">
+                    <button id="prev-slide-btn" class="slide-btn bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold py-2 px-4 rounded-lg shadow-md">&lt; Prev</button>
+                    <span id="slide-counter" class="font-semibold text-lg">Slide 1 / 1</span>
+                    <button id="next-slide-btn" class="slide-btn bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold py-2 px-4 rounded-lg shadow-md">Next &gt;</button>
+                    <button id="add-slide-btn" class="slide-btn bg-green-500 hover:bg-green-600 text-white font-bold py-2 px-4 rounded-lg shadow-md teacher-only">+</button>
+                    <button id="delete-slide-btn" class="slide-btn bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-lg shadow-md teacher-only">Delete</button>
+                </div>
+            </div>
+
+            <!-- Column 2: Controls Section (HEAVILY MODIFIED) -->
+            <div class="w-full lg:w-1/4 h-auto lg:h-full bg-white p-6 rounded-lg shadow-lg flex flex-col">
+                <div class="flex-grow">
+                    <h2 class="text-2xl font-bold text-center text-gray-800 mb-4">Controls</h2>
+
+                    <!-- NEW: Indi Color Palette -->
+                    <div class="mb-4">
+                        <h3 class="text-lg font-semibold text-gray-700 mb-2 text-center">Color Palette</h3>
+                        <div id="color-palette" class="grid grid-cols-4 gap-2">
+                            <!-- Colors will be injected by JS -->
+                        </div>
+                         <button id="clear-color-btn" class="color-palette-btn w-full mt-2 bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold py-2 px-2 rounded-lg text-sm shadow-md flex items-center justify-center gap-1">
+                             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                             Clear Color
+                         </button>
+                    </div>
+                    <!-- END: Indi Color Palette -->
+                    
+                    <!-- NEW: Simulation Controls -->
+                    <div class="grid grid-cols-2 gap-3 mb-4 pt-4 border-t">
+                         <button id="go-btn" class="command-btn bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-4 rounded-lg shadow-lg">GO</button>
+                        <button id="stop-btn" class="command-btn bg-gray-500 hover:bg-gray-600 text-white font-bold py-3 px-4 rounded-lg shadow-lg">Stop</button>
+                        <button id="clear-grid-btn" class="command-btn col-span-2 bg-red-500 hover:bg-red-600 text-white font-bold py-3 px-4 rounded-lg shadow-lg">Clear All Colors</button>
+                    </div>
+                    <!-- END: Simulation Controls -->
+
+                    <div class="mt-4 p-4 bg-gray-100 rounded-lg space-y-3">
+                        <div>
+                            <!-- NEW: Indi Character -->
+                            <button id="change-indi-btn-game" class="w-full bg-indigo-500 hover:bg-indigo-600 text-white font-bold py-2 px-4 rounded-lg shadow-md text-sm">Change Character</button>
+                            <input type="file" id="indi-upload-input-game" class="hidden" accept="image/*">
+                        </div>
+                        <button id="set-pos-btn" class="w-full bg-green-500 hover:bg-green-600 text-white font-bold py-2 px-4 rounded-lg shadow-md text-sm teacher-only">Set Start Position</button>
+                    </div>
+
+                    <div class="mt-4 flex items-center justify-center gap-3 p-2 bg-gray-100 rounded-lg">
+                        <label for="path-color-picker" class="text-sm font-semibold text-gray-700">Path Color:</label>
+                        <input type="color" id="path-color-picker" value="#FF0000" class="w-10 h-10 border-none p-0 rounded-lg overflow-hidden cursor-pointer">
+                    </div>
+                </div>
+
+                <div id="tile-edit-controls" class="mt-4 pt-4 border-t border-gray-200 teacher-only hidden">
+                    <button id="clear-tile-btn" class="w-full bg-red-500 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Clear Selected Tile</button>
+                </div>
+            </div>
+
+            <!-- Column 3: Sequence Section (MODIFIED) -->
+            <div class="w-full lg:w-1/4 flex-grow lg:flex-grow-0 lg:h-full bg-white p-6 rounded-lg shadow-lg flex flex-col min-h-0">
+                <div class="flex-grow flex flex-col min-h-0">
+                    <!-- NEW: Title -->
+                    <h3 class="font-semibold text-gray-700 mb-2 shrink-0">Simulation Log:</h3>
+                    <!-- NEW: ID and purpose -->
+                    <div id="simulation-log" class="bg-gray-200 p-3 rounded-lg flex-grow overflow-y-auto flex flex-col gap-1">
+                        <!-- Log messages will appear here -->
+                    </div>
+                </div>
+                 <div id="student-controls" class="hidden w-full mt-4 space-y-2 shrink-0">
+                     <button id="save-work-btn" class="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Submit Work Online</button>
+                     <button id="export-report-btn" class="w-full bg-purple-500 hover:bg-purple-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Export Final Report (PDF)</button>
+                 </div>
+
+                 <button id="save-lesson-btn" class="w-full mt-4 bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg shadow-md shrink-0 teacher-only hidden auth-required">Save Lesson Online</button>
+                 <button id="print-physical-mat-btn" class="w-full mt-2 bg-pink-500 hover:bg-pink-600 text-white font-bold py-2 px-4 rounded-lg shadow-md shrink-0 teacher-only">Print Physical Mat Tiles</button>
+                 <button id="new-game-btn" class="w-full mt-2 bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg shadow-md shrink-0">Home</button>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div id="toast-notification" class="fixed bottom-8 right-8 bg-green-500 text-white py-3 px-6 rounded-lg shadow-lg transition-all duration-300 opacity-0 translate-y-4 z-50">
+        <span id="toast-message"></span>
+    </div>
+
+    <!-- For PDF Report Generation -->
+    <div id="report-generator" class="hidden"></div>
+
+    <!-- AI Image Generation Modal -->
+    <div id="ai-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white p-6 rounded-lg shadow-lg w-full max-w-md">
+            <h3 class="text-xl font-semibold mb-4">Generate AI Image for Tile</h3>
+            <label for="ai-prompt-input" class="block text-gray-700 text-sm font-bold mb-2">Prompt:</label>
+            <input type="text" id="ai-prompt-input" class="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline" placeholder="e.g., 'a red apple', 'the letter A'">
+            <div id="ai-modal-loader" class="hidden text-center my-4">
+                <div class="inline-block w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
+                <p class="text-gray-600 mt-2">Generating image... Please wait.</p>
+            </div>
+            <div class="flex justify-end gap-4 mt-6">
+                <button id="ai-modal-cancel" class="bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Cancel</button>
+                <button id="ai-modal-generate" class="bg-purple-500 hover:bg-purple-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Generate</button>
+            </div>
+        </div>
+    </div>
+    
+    <!-- Text Edit Modal -->
+    <div id="text-edit-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white p-6 rounded-lg shadow-lg w-full max-w-sm">
+            <h3 class="text-xl font-semibold mb-4">Edit Tile Text</h3>
+            <label for="text-modal-input" class="block text-gray-700 text-sm font-bold mb-2">Text for Tile:</label>
+            <textarea id="text-modal-input" class="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline h-24" placeholder="Enter text..."></textarea>
+            <div class="flex items-center justify-between gap-2 mt-4">
+                <span class="text-sm font-medium text-gray-700">Font Size (px):</span>
+                <div class="flex items-center gap-2">
+                    <button id="text-modal-size-down" class="bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold w-7 h-7 rounded-full shadow-md flex items-center justify-center">-</button>
+                    <span id="text-modal-current-size" class="text-sm font-semibold w-8 text-center">16</span>
+                    <button id="text-modal-size-up" class="bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold w-7 h-7 rounded-full shadow-md flex items-center justify-center">+</button>
+                </div>
+            </div>
+            <div class="flex justify-end gap-4 mt-6">
+                <button id="text-modal-cancel" class="bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Cancel</button>
+                <button id="text-modal-save" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Set Position Modal -->
+    <div id="set-pos-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <!-- NEW TITLE -->
+        <div class="bg-white p-6 rounded-lg shadow-lg w-full max-w-sm">
+            <h3 class="text-xl font-semibold mb-4">Set Indi Start Position</h3>
+            <div class="grid grid-cols-2 gap-4">
+                <div>
+                    <label for="pos-row-input" class="block font-semibold text-gray-700 mb-1">Row (1=Top):</label>
+                    <input type="number" id="pos-row-input" min="1" class="shadow-sm appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline">
+                </div>
+                <div>
+                    <label for="pos-col-input" class="block font-semibold text-gray-700 mb-1">Column (1=Left):</label>
+                    <input type="number" id="pos-col-input" min="1" class="shadow-sm appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline">
+                </div>
+                <div class="col-span-2">
+                    <label for="dir-select-input" class="block font-semibold text-gray-700 mb-1">Facing:</label>
+                    <select id="dir-select-input" class="shadow-sm appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline">
+                        <!-- NEW: 8 Directions -->
+                        <option value="0">Up (N)</option>
+                        <option value="1">Up-Right (NE)</option>
+                        <option value="2">Right (E)</option>
+                        <option value="3">Down-Right (SE)</option>
+                        <option value="4">Down (S)</option>
+                        <option value="5">Down-Left (SW)</option>
+                        <option value="6">Left (W)</option>
+                        <option value="7">Up-Left (NW)</option>
+                    </select>
+                </div>
+            </div>
+            <div class="flex justify-end gap-4 mt-6">
+                <button id="set-pos-modal-cancel" class="bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Cancel</button>
+                <button id="set-pos-modal-save" class="bg-green-500 hover:bg-green-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Set Position</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tutorial Modal (Text needs updating for Indi) -->
+    <div id="tutorial-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white p-6 rounded-lg shadow-lg w-full max-w-xl max-h-[90vh] overflow-y-auto">
+            <div class="flex justify-between items-center mb-4 sticky top-0 bg-white z-10 py-2 border-b">
+                <h3 class="text-2xl font-bold text-gray-800">Application Tutorial</h3>
+                <button id="close-tutorial-modal" class="text-gray-500 hover:text-gray-800 text-2xl">&times;</button>
+            </div>
+            
+            <div class="space-y-2">
+                <!-- NEW: Indi Tutorial Text -->
+                <details class="tutorial-details" open>
+                    <summary>1. What is this?</summary>
+                    <div class="tutorial-content text-gray-700">
+                        <p class="mb-2">This is an interactive mat generator for the <strong>Sphero Indi</strong> robot. Indi is a robot that is coded using <strong>colored tiles</strong>.</p>
+                        <p>This app lets you (as a teacher) build "mazes" or "challenges" using images and text. Your students then solve the challenge by placing colored tiles on the grid to create a path for the Indi to follow.</p>
+                    </div>
+                </details>
+
+                <details class="tutorial-details">
+                    <summary>2. Teacher: Creating a Lesson</summary>
+                    <div class="tutorial-content text-gray-700 space-y-2">
+                        <ul class="list-disc list-inside">
+                            <li><strong>Log In:</strong> Click "Teacher Login" to save, share, and track student work.</li>
+                            <li><strong>Set Up Mat:</strong> Choose your Rows, Cols, and the Indi's starting direction.</li>
+                            <li><strong>Choose Mode:</strong> Select "Image," "Text," "AI," or "UNBOX" mode. This determines what kind of "obstacles" or "goals" you can place. (e.g., use "Image" to place a "treasure" goal and "text" to write "WALL").</li>
+                            <li><strong>Build Your Challenge:</strong> Click on tiles to add images, text, or AI-generated pictures. These will be the "walls" and "goals" of your maze.</li>
+                            <li><strong>Set Start Position:</strong> Use the "Set Start Position" button to place the Indi robot.</li>
+                            <li><strong>Test Your Mat (Optional):</strong> You can place color tiles and hit "GO" to test your own maze. Use the "Clear All Colors" button when finished.</li>
+                            <li><strong>Save:</strong> Click "Save Lesson Online" when your maze is ready.</li>
+                        </ul>
+                    </div>
+                </details>
+
+                <details class="tutorial-details">
+                    <summary>3. Student: Solving a Lesson</summary>
+                    <div class="tutorial-content text-gray-700 space-y-2">
+                        <p>When you open a student link, you will see the teacher's maze.</p>
+                        <ul class="list-disc list-inside">
+                            <li><strong>Select a Color:</strong> In the "Controls" panel, click on a color from the "Color Palette."</li>
+                            <li><strong>Stamp Color:</strong> Click on an empty grid square to place that color. This is how you build your path.</li>
+                            <li><strong>Clear Mistakes:</strong> Click the "Clear Color" brush (with the trash icon) to erase any color tile.</li>
+                            <li><strong>Test Your Path:</strong> Click the "GO" button to start the simulation. The Indi robot will drive and follow your color path.</li>
+                            <li><strong>Reset:</strong> Click "Stop" to stop the simulation and reset the robot. Click "Clear All Colors" to erase your path and start over.</li>
+                            <li><strong>Submit:</strong> When your path is correct, click "Submit Work Online."</li>
+                        </ul>
+                    </div>
+                </details>
+
+                <details class="tutorial-details">
+                    <summary>4. How the Indi Colors Work</summary>
+                    <div class="tutorial-content text-gray-700">
+                        <p>The robot checks the color of the *next* tile in front of it before moving.</p>
+                        <ul class="list-disc list-inside">
+                            <li><strong style="color: #16a34a;">Green:</strong> Moves forward onto the tile. (Multiple green tiles increase speed).</li>
+                            <li><strong style="color: #facc15;">Yellow:</strong> Moves forward (but slower).</li>
+                            <li><strong style="color: #dc2626;">Red:</strong> Stops the simulation.</li>
+                            <!-- MODIFIED: Tutorial text updated -->
+                            <li><strong style="color: #db2777;">Pink:</strong> Turns 90° Left (stays on its current tile).</li>
+                            <li><strong style="color: #2563eb;">Blue:</strong> Turns 90° Right (stays on its current tile).</li>
+                            <li><strong style="color: #f97316;">Orange:</strong> Turns 45° Left (stays on its current tile).</li>
+                            <li><strong style="color: #0891b2;">Cyan (Teal):</strong> Turns 45° Right (stays on its current tile).</li>
+                            <li><strong style="color: #9333ea;">Purple:</strong> Does a celebration spin (stays on its current tile).</li>
+                            <li><strong>Image/Text/Wall:</strong> The robot sees this as an obstacle and stops.</li>
+                        </ul>
+                    </div>
+                </details>
+
+                <details class="tutorial-details">
+                    <summary>5. Sharing and Checking Work</summary>
+                    <div class="tutorial-content text-gray-700">
+                        <p>This works the same as before. Go to <strong style="color: green;">My Lessons</strong> to <strong style="color: green;">Share</strong> with students or <strong style="color: green;">Publish</strong> to the Gallery.</p>
+                        <p>When you <strong style="color: green;">View Submissions</strong>, you will now see the student's colored grid, and the app will draw the simulated path the robot took based on their tile placement.</p>
+                    </div>
+                </details>
+
+            </div>
+            
+            <div class="flex justify-end mt-6">
+                <button id="close-tutorial-modal-footer" class="bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Got It</button>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- "My Lessons" Modal -->
+    <div id="my-lessons-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white p-6 rounded-lg shadow-lg w-full max-w-lg">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-xl font-semibold">My Saved Lessons</h3>
+                <button id="close-lessons-modal" class="text-gray-500 hover:text-gray-800 text-2xl">&times;</button>
+            </div>
+            <div id="my-lessons-list" class="max-h-96 overflow-y-auto space-y-2"></div>
+        </div>
+    </div>
+
+    <!-- "Save Lesson" Modal -->
+    <div id="save-lesson-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white p-6 rounded-lg shadow-lg w-full max-w-sm">
+            <h3 class="text-xl font-semibold mb-4">Save Lesson</h3>
+            <label for="lesson-name-input" class="block text-gray-700 text-sm font-bold mb-2">Lesson Name:</label>
+            <input type="text" id="lesson-name-input" class="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline" placeholder="My First Lesson">
+            <div class="flex justify-end gap-4 mt-6">
+                <button id="save-lesson-modal-cancel" class="bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Cancel</button>
+                <button id="save-lesson-modal-save" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- "Share Link" Modal -->
+    <div id="share-link-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white p-6 rounded-lg shadow-lg w-full max-w-lg">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-xl font-semibold">Share Lesson Link</h3>
+                <button id="close-share-modal" class="text-gray-500 hover:text-gray-800 text-2xl">&times;</button>
+            </div>
+            <p class="text-gray-600 mb-2">Anyone with this link can view and play this lesson.</p>
+            <div class="flex gap-2">
+                <input type="text" id="share-link-input" readonly class="shadow-sm appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight bg-gray-100 focus:outline-none focus:shadow-outline">
+                <button id="copy-link-btn" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Copy</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- "Student Name" Modal -->
+    <div id="student-name-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white p-6 rounded-lg shadow-lg w-full max-w-sm">
+            <h3 class="text-xl font-semibold mb-4">Enter Your Name</h3>
+            <p class="text-gray-600 mb-2">Please enter your name to submit your work.</p>
+            <label for="student-name-input" class="block text-gray-700 text-sm font-bold mb-2">Your Name:</label>
+            <input type="text" id="student-name-input" class="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline" placeholder="Your Name">
+            <div class="flex justify-end gap-4 mt-6">
+                <button id="student-name-cancel" class="bg-gray-500 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Cancel</button>
+                <button id="student-name-submit" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Submit</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- "View Submissions" Modal -->
+    <div id="submissions-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white p-6 rounded-lg shadow-lg w-full max-w-lg">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-xl font-semibold">Student Submissions for <span id="submissions-lesson-name" class="text-blue-600"></span></h3>
+                <button id="close-submissions-modal" class="text-gray-500 hover:text-gray-800 text-2xl">&times;</button>
+            </div>
+            <div id="submissions-list" class="max-h-96 overflow-y-auto space-y-2"></div>
+        </div>
+    </div>
+
+    <!-- "View Work" Modal -->
+    <div id="view-work-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white p-6 rounded-lg shadow-lg w-full max-w-lg">
+            <div class="flex justify-between items-center mb-4">
+                <h3 id="view-work-student-name" class="text-xl font-semibold">Student's Work</h3>
+                <button id="close-view-work-modal" class="text-gray-500 hover:text-gray-800 text-2xl">&times;</button>
+            </div>
+            
+            <div id="view-work-slide-controls" class="flex items-center justify-center gap-4 p-2 bg-gray-100 rounded-lg mb-4 hidden">
+                <button id="view-work-prev-slide" class="bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold py-1 px-3 rounded-lg shadow-md">&lt; Prev</button>
+                <span id="view-work-slide-counter" class="font-semibold text-sm">Slide 1 / 1</span>
+                <button id="view-work-next-slide" class="bg-gray-300 hover:bg-gray-400 text-gray-800 font-bold py-1 px-3 rounded-lg shadow-md">Next &gt;</button>
+            </div>
+
+            <div class="relative max-w-lg mx-auto">
+                <div id="view-work-loader" class="text-center my-4 absolute inset-0 bg-white/70 flex items-center justify-center z-10 hidden">
+                    <div class="inline-block w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
+                    <p class="text-gray-600 mt-16">Loading visualization...</p>
+                </div>
+                <div id="view-work-grid" class="hidden">
+                    <canvas id="view-work-canvas"></canvas>
+                </div>
+            </div>
+
+            <!-- NEW: Log for submission -->
+            <h4 class="text-lg font-semibold mt-4 mb-2">Simulation Log</h4>
+            <pre id="view-work-content" class="max-h-48 overflow-y-auto space-y-2 bg-gray-100 p-4 rounded-md text-sm whitespace-pre-wrap"></pre>
+        </div>
+    </div>
+
+    <!-- "Public Gallery" Modal -->
+    <div id="public-gallery-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white p-6 rounded-lg shadow-lg w-full max-w-xl">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-xl font-semibold">Public Lesson Gallery</h3>
+                <button id="close-gallery-modal" class="text-gray-500 hover:text-gray-800 text-2xl">&times;</button>
+            </div>
+            <div id="public-gallery-list" class="max-h-96 overflow-y-auto space-y-2"></div>
+        </div>
+    </div>
+
+    <!-- "Settings" Modal (BYOK) -->
+    <div id="settings-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white p-6 rounded-lg shadow-lg w-full max-w-lg">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-xl font-semibold">Settings</h3>
+                <button id="close-settings-modal" class="text-gray-500 hover:text-gray-800 text-2xl">&times;</button>
+            </div>
+            <div class="space-y-4">
+                <div>
+                    <label for="api-key-input" class="block text-sm font-medium text-gray-700 mb-1">Your Google AI API Key</label>
+                    <input type="password" id="api-key-input" class="shadow-sm appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline" placeholder="Enter your API key...">
+                    <p class="text-xs text-gray-500 mt-1">
+                        For generating AI images (AI and UNBOX mode). You can get a free key from
+                        <a href="https://aistudio.google.com/app/apikey" target="_blank" class="text-blue-500 hover:underline">Google AI Studio</a>.
+                    </p>
+                    <p class="text-xs text-gray-500 mt-1">
+                        Your key is saved securely to your private account and is never shared.
+                    </p>
+                </div>
+                <div class="flex justify-end">
+                    <button id="save-api-key-btn" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg shadow-md">Save Key</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- "UNBOX Tile Choice" Modal -->
+    <div id="tile-choice-modal" class="fixed inset-0 bg-gray-600 bg-opacity-50 flex items-center justify-center z-50 hidden">
+        <div class="bg-white p-6 rounded-lg shadow-lg w-full max-w-sm">
+            <div class="flex justify-between items-center mb-4">
+                <h3 class="text-xl font-semibold">Edit Tile</h3>
+                <button id="choice-cancel-btn" class="text-gray-500 hover:text-gray-800 text-2xl">&times;</button>
+            </div>
+            <p class="text-gray-600 mb-4">What would you like to add to this tile?</p>
+            <div class="space-y-3">
+                <button id="choice-image-btn" class="w-full bg-green-500 hover:bg-green-600 text-white font-bold py-3 px-4 rounded-lg shadow-md">
+                    Add/Change Image (Upload)
+                </button>
+                <button id="choice-text-btn" class="w-full bg-sky-500 hover:bg-sky-600 text-white font-bold py-3 px-4 rounded-lg shadow-md">
+                    Add/Change Text
+                </button>
+                <button id="choice-ai-btn" class="w-full bg-purple-500 hover:bg-purple-600 text-white font-bold py-3 px-4 rounded-lg shadow-md">
+                    Generate with AI
+                </button>
+                <!-- NEW: Add Color Tile Button (for unbox mode) -->
+                <button id="choice-color-btn" class="w-full bg-gray-400 hover:bg-gray-500 text-white font-bold py-3 px-4 rounded-lg shadow-md">
+                    Add/Change Color Tile
+                </button>
+            </div>
+        </div>
+    </div>
+
+
+    <script>
+        const urlParams_body = new URLSearchParams(window.location.search);
+        const studentLessonId_body = urlParams_body.get('lesson');
+
+        // --- GLOBAL APP LOGIC (NOW RENAMED to indiApp) ---
+        window.indiApp = (function() {
+
+            // --- DOM Elements ---
+            const homePage = document.getElementById('home-page');
+            const gamePage = document.getElementById('game-page');
+            const startImageBtn = document.getElementById('start-image-btn');
+            const startTextBtn = document.getElementById('start-text-btn');
+            const startAiBtn = document.getElementById('start-ai-btn');
+            const startUnboxBtn = document.getElementById('start-unbox-btn');
+            const newGameBtn = document.getElementById('new-game-btn');
+            // NEW: Indi character elements
+            const changeIndiBtn = document.getElementById('change-indi-btn');
+            const indiUploadInput = document.getElementById('indi-upload-input');
+            const indiStatus = document.getElementById('indi-status');
+            const printPhysicalMatBtn = document.getElementById('print-physical-mat-btn');
+            const gridContainer = document.getElementById('grid-container');
+            // NEW: Indi robot element
+            const indiRobot = document.getElementById('indi-robot');
+            // NEW: Simulation Log
+            const simulationLogDiv = document.getElementById('simulation-log');
+            const stopBtn = document.getElementById('stop-btn');
+            const goBtn = document.getElementById('go-btn');
+            const clearGridBtn = document.getElementById('clear-grid-btn');
+            
+            const instructionSizeDownBtn = document.getElementById('instruction-size-down');
+            const instructionSizeUpBtn = document.getElementById('instruction-size-up');
+            const readAloudBtn = document.getElementById('read-aloud-btn');
+            const readAloudIcon = document.getElementById('read-aloud-icon');
+            const readAloudSpinner = document.getElementById('read-aloud-spinner');
+
+            const textEditModal = document.getElementById('text-edit-modal');
+            const tileTextInput = document.getElementById('text-modal-input');
+            const textModalSaveBtn = document.getElementById('text-modal-save');
+            const textModalCancelBtn = document.getElementById('text-modal-cancel');
+            
+            const textModalSizeDown = document.getElementById('text-modal-size-down');
+            const textModalSizeUp = document.getElementById('text-modal-size-up');
+            const textModalCurrentSize = document.getElementById('text-modal-current-size');
+            
+            const posRowInput = document.getElementById('pos-row-input');
+            const posColInput = document.getElementById('pos-col-input');
+            const dirSelectInput = document.getElementById('dir-select-input');
+            const setPosBtn = document.getElementById('set-pos-btn');
+            const setPosModal = document.getElementById('set-pos-modal');
+            const setPosModalCancel = document.getElementById('set-pos-modal-cancel');
+            const setPosModalSave = document.getElementById('set-pos-modal-save');
+
+            const tileEditControls = document.getElementById('tile-edit-controls');
+            const clearTileBtn = document.getElementById('clear-tile-btn');
+
+            const pathCanvas = document.getElementById('path-canvas');
+            const pathCtx = pathCanvas.getContext('2d');
+            const pathColorPicker = document.getElementById('path-color-picker');
+            const instructionInput = document.getElementById('instruction-input');
+            const slideControls = {
+                prev: document.getElementById('prev-slide-btn'),
+                next: document.getElementById('next-slide-btn'),
+                counter: document.getElementById('slide-counter'),
+                add: document.getElementById('add-slide-btn'),
+                delete: document.getElementById('delete-slide-btn'),
+            };
+            const studentControls = document.getElementById('student-controls');
+            const saveWorkBtn = document.getElementById('save-work-btn');
+            const exportReportBtn = document.getElementById('export-report-btn');
+
+            // NEW: Indi character elements
+            const changeIndiBtnGame = document.getElementById('change-indi-btn-game');
+            const indiUploadInputGame = document.getElementById('indi-upload-input-game');
+
+            const toast = document.getElementById('toast-notification');
+            const toastMessage = document.getElementById('toast-message');
+            const reportGenerator = document.getElementById('report-generator');
+
+            const aiModal = document.getElementById('ai-modal');
+            const aiPromptInput = document.getElementById('ai-prompt-input');
+            const aiModalCancel = document.getElementById('ai-modal-cancel');
+            const aiModalGenerate = document.getElementById('ai-modal-generate');
+            const aiModalLoader = document.getElementById('ai-modal-loader');
+
+            const studentNameModal = document.getElementById('student-name-modal');
+            const studentNameInput = document.getElementById('student-name-input');
+            const studentNameCancel = document.getElementById('student-name-cancel');
+            const studentNameSubmit = document.getElementById('student-name-submit');
+
+            const tileChoiceModal = document.getElementById('tile-choice-modal');
+            const choiceCancelBtn = document.getElementById('choice-cancel-btn');
+            const choiceImageBtn = document.getElementById('choice-image-btn');
+            const choiceTextBtn = document.getElementById('choice-text-btn');
+            const choiceAIBtn = document.getElementById('choice-ai-btn');
+            // NEW: Color choice button
+            const choiceColorBtn = document.getElementById('choice-color-btn');
+            const colorPaletteDiv = document.getElementById('color-palette');
+            const clearColorBtn = document.getElementById('clear-color-btn');
+
+            const tutorialModal = document.getElementById('tutorial-modal');
+            const galleryPromptVisual = document.getElementById('gallery-prompt-visual');
+
+            // --- NEW: Indi Color Definitions ---
+            const INDI_COLORS = {
+                green: { name: 'Go', hex: '#16a34a', action: 'GO' },
+                yellow: { name: 'Slow', hex: '#facc15', action: 'SLOW' },
+                red: { name: 'Stop', hex: '#dc2626', action: 'STOP' },
+                // MODIFIED: Swapped Pink/Purple and Cyan/Orange
+                purple: { name: 'Celebrate', hex: '#9333ea', action: 'SPIN' }, 
+                blue: { name: 'R 90°', hex: '#2563eb', action: 'TURN_R_90' },
+                cyan: { name: 'R 45°', hex: '#0891b2', action: 'TURN_R_45' },
+                orange: { name: 'L 45°', hex: '#f97316', action: 'TURN_L_45' },
+                pink: { name: 'L 90°', hex: '#db2777', action: 'TURN_L_90' }
+            };
+
+            // --- Game State ---
+            // DELETED: commands = []
+            // NEW: Indi state (dir: 0=N, 1=NE, 2=E, 3=SE, 4=S, 5=SW, 6=W, 7=NW)
+            // MODIFIED: Add visualRot
+            let indiState = { row: 7, col: 0, dir: 0, visualRot: 0 }; 
+            let gridRows = 8;
+            let gridCols = 8;
+            let isExecuting = false;
+            let selectedCell = null;
+            let pathHistory = [];
+            let customIndiImageUrl = null;
+            let isStudentMode = false;
+            // NEW: studentWork stores gridData, not commands
+            let studentWork = []; 
+            let studentName = null;
+            let currentStudentLessonId = null;
+            // NEW: Active color for "stamping"
+            let activeColor = null; 
+
+            const INSTRUCTION_FONT_SIZES = ['text-sm', 'text-base', 'text-lg', 'text-xl', 'text-2xl', 'text-3xl', 'text-4xl', 'text-5xl'];
+            const DEFAULT_INSTRUCTION_FONT = 'text-3xl';
+
+            let lessonData = [];
+            let currentSlideIndex = 0;
+
+            const DEFAULT_FONT_SIZE = 16;
+            const MIN_FONT_SIZE = 8;
+            const MAX_FONT_SIZE = 48;
+            const FONT_STEP = 2;
+
+            let dragSourceCell = null;
+            
+            const viewWorkSlideControls = document.getElementById('view-work-slide-controls');
+            const viewWorkPrevSlide = document.getElementById('view-work-prev-slide');
+            const viewWorkNextSlide = document.getElementById('view-work-next-slide');
+            const viewWorkSlideCounter = document.getElementById('view-work-slide-counter');
+
+
+            // --- STUDENT LESSON CHECK ---
+            if (studentLessonId_body) {
+                homePage.classList.add('hidden');
+                currentStudentLessonId = studentLessonId_body;
+
+                const checkFirebase = setInterval(() => {
+                    if (window.firebaseServices && window.firebaseServices.loadLessonSlides && window.firebaseServices.getAuthReadyPromise) {
+                        clearInterval(checkFirebase);
+                        window.firebaseServices.getAuthReadyPromise().then(userId => {
+                            if (userId) {
+                                console.log("Auth is ready, proceeding to load student lesson.");
+                                loadStudentLessonFromShare(studentLessonId_body, window.firebaseServices.appId);
+                            } else {
+                                console.error("Auth failed to initialize.");
+                                window.indiApp.showToast("Authentication error. Cannot load lesson.", 4000);
+                                homePage.classList.remove('hidden');
+                            }
+                        });
+                    }
+                }, 100);
+            }
+
+            async function loadStudentLessonFromShare(lessonId, appId) {
+                const { db, getDoc, doc } = window.firebaseServices;
+                try {
+                    const lessonDocPath = `artifacts/${appId}/public/data/shared-lessons/${lessonId}`;
+                    const lessonDocRef = doc(db, lessonDocPath);
+                    const lessonDoc = await getDoc(lessonDocRef);
+
+                    if (lessonDoc.exists()) {
+                        const lessonMetadata = lessonDoc.data();
+                        const lessonData = await window.firebaseServices.loadLessonSlides(lessonDocRef);
+                        const fullConfig = {
+                            gameMode: lessonMetadata.gameMode,
+                            // NEW: Indi Image
+                            customIndiImageUrl: lessonMetadata.customIndiImageUrl,
+                            lessonData: lessonData
+                        };
+                        loadStudentLesson(fullConfig);
+                    } else {
+                        window.indiApp.showToast("The lesson link is invalid or the lesson was deleted.", 4000);
+                        homePage.classList.remove('hidden');
+                    }
+                } catch (err) {
+                    console.error("Error loading shared lesson:", err);
+                    window.indiApp.showToast("There was an error loading the lesson.", 4000);
+                    homePage.classList.remove('hidden');
+                }
+            }
+
+            // --- UI Functions ---
+            let toastTimer;
+            function showToast(message, duration = 3000) {
+                toastMessage.textContent = message;
+                toast.classList.remove('opacity-0', 'translate-y-4');
+                toast.classList.add('opacity-100', 'translate-y-0');
+
+                clearTimeout(toastTimer);
+                toastTimer = setTimeout(() => {
+                    toast.classList.add('opacity-0', 'translate-y-4');
+                    toast.classList.remove('opacity-100', 'translate-y-0');
+                }, duration);
+            }
+            
+            // --- NEW: Simulation Logger ---
+            function logMessage(message, type = '') {
+                // Also log to console
+                if (type === 'error') console.error(message);
+                else if (type === 'success') console.log(message);
+                else console.log(message);
+
+                const p = document.createElement('p');
+                p.textContent = message;
+                if (type) {
+                    p.className = type;
+                }
+                simulationLogDiv.appendChild(p);
+                // Scroll to bottom
+                simulationLogDiv.scrollTop = simulationLogDiv.scrollHeight;
+            }
+            function clearLog() {
+                simulationLogDiv.innerHTML = '';
+            }
+
+            // --- Homepage & Setup ---
+
+            // NEW: Indi character upload
+            function handleIndiUpload(event) {
+                const file = event.target.files[0];
+                if (file) {
+                    const reader = new FileReader();
+                    reader.onload = function(e) {
+                        customIndiImageUrl = e.target.result;
+                        indiStatus.textContent = file.name;
+                        indiRobot.style.backgroundImage = `url(${customIndiImageUrl})`;
+                    }
+                    reader.readAsDataURL(file);
+                }
+            }
+            changeIndiBtn.addEventListener('click', () => indiUploadInput.click());
+            indiUploadInput.addEventListener('change', handleIndiUpload);
+            changeIndiBtnGame.addEventListener('click', () => indiUploadInputGame.click());
+            indiUploadInputGame.addEventListener('change', handleIndiUpload);
+
+            function startGame(mode) {
+                gameMode = mode;
+                isStudentMode = false;
+
+                gridRows = parseInt(document.getElementById('rows-input').value, 10) || 8;
+                gridCols = parseInt(document.getElementById('cols-input').value, 10) || 8;
+                const startDir = parseInt(document.getElementById('start-dir-select').value, 10) || 0;
+
+                const startRow = gridRows - 1;
+                const startCol = 0;
+
+                lessonData = [createLesson(gridRows, gridCols, startRow, startCol, startDir)];
+                currentSlideIndex = 0;
+
+                if (customIndiImageUrl) {
+                    indiRobot.style.backgroundImage = `url(${customIndiImageUrl})`;
+                }
+
+                document.querySelectorAll('.teacher-only').forEach(el => el.classList.remove('hidden'));
+                studentControls.classList.add('hidden');
+                instructionInput.readOnly = false;
+                posRowInput.disabled = false;
+                posColInput.disabled = false;
+                dirSelectInput.disabled = false;
+
+                loadSlide(currentSlideIndex);
+                buildColorPalette(); // NEW
+
+                homePage.classList.add('hidden');
+                gamePage.classList.remove('hidden');
+                gamePage.classList.add('flex');
+
+                setTimeout(resizeCanvasAndPath, 50);
+            }
+
+            function loadStudentLesson(config) {
+                gameMode = config.gameMode;
+                isStudentMode = true;
+
+                if (instructionSizeDownBtn) instructionSizeDownBtn.classList.add('hidden');
+                if (instructionSizeUpBtn) instructionSizeUpBtn.classList.add('hidden');
+                
+                lessonData = config.lessonData; 
+                currentSlideIndex = 0;
+                // NEW: Student work is now grid data
+                studentWork = lessonData.map(slide => JSON.parse(JSON.stringify(slide.gridData)));
+
+                // NEW: Indi Image
+                if (config.customIndiImageUrl) {
+                    customIndiImageUrl = config.customIndiImageUrl;
+                    indiRobot.style.backgroundImage = `url(${customIndiImageUrl})`;
+                }
+
+                document.querySelectorAll('.teacher-only').forEach(el => el.classList.add('hidden'));
+                studentControls.classList.remove('hidden');
+                posRowInput.disabled = true;
+                posColInput.disabled = true;
+                dirSelectInput.disabled = true;
+                instructionInput.readOnly = true;
+
+                saveWorkBtn.textContent = "Submit Work Online";
+                
+                buildColorPalette(); // NEW
+                loadSlide(currentSlideIndex);
+
+                homePage.classList.add('hidden');
+                gamePage.classList.remove('hidden');
+                gamePage.classList.add('flex');
+
+                setTimeout(resizeCanvasAndPath, 50);
+            }
+
+            function loadSavedLesson(config) {
+                gameMode = config.gameMode;
+                isStudentMode = false;
+                lessonData = config.lessonData;
+                currentSlideIndex = 0;
+                studentWork = []; // Not used in teacher mode
+
+                // NEW: Indi Image
+                if (config.customIndiImageUrl) {
+                    customIndiImageUrl = config.customIndiImageUrl;
+                    indiRobot.style.backgroundImage = `url(${customIndiImageUrl})`;
+                }
+
+                document.querySelectorAll('.teacher-only').forEach(el => el.classList.remove('hidden'));
+                studentControls.classList.add('hidden');
+                instructionInput.readOnly = false;
+                posRowInput.disabled = false;
+                posColInput.disabled = false;
+                dirSelectInput.disabled = false;
+                
+                buildColorPalette(); // NEW
+                loadSlide(currentSlideIndex);
+
+                homePage.classList.add('hidden');
+                gamePage.classList.remove('hidden');
+                gamePage.classList.add('flex');
+
+                setTimeout(resizeCanvasAndPath, 50);
+            }
+
+            function createLesson(rows, cols, startRow, startCol, startDir) {
+                const gridData = Array.from({ length: rows }, () =>
+                    Array.from({ length: cols }, () => ({
+                        type: 'empty',
+                        value: '', // value will be 'green', 'red', etc. for colors
+                        id: crypto.randomUUID(),
+                        fontSize: DEFAULT_FONT_SIZE
+                    }))
+                );
+
+                return {
+                    id: crypto.randomUUID(),
+                    gridRows: rows,
+                    gridCols: cols,
+                    instruction: 'Place color tiles to guide the Indi! (Images/Text are obstacles)',
+                    instructionFontSize: DEFAULT_INSTRUCTION_FONT,
+                    // NEW: Indi State
+                    initialIndiState: {
+                        row: startRow,
+                        col: startCol,
+                        dir: startDir, // 0-7 (Logical direction)
+                        // visualRot is not stored, it's assumed 0 at start
+                    },
+                    gridData: gridData
+                };
+            }
+
+            function loadSlide(index) {
+                if (index < 0 || index >= lessonData.length) return;
+                window.speechSynthesis.cancel(); 
+
+                currentSlideIndex = index;
+                const slide = lessonData[currentSlideIndex];
+
+                gridRows = slide.gridRows;
+                gridCols = slide.gridCols;
+                instructionInput.value = slide.instruction;
+
+                const fontSizeClass = slide.instructionFontSize || DEFAULT_INSTRUCTION_FONT;
+                instructionInput.classList.remove(...INSTRUCTION_FONT_SIZES);
+                instructionInput.classList.add(fontSizeClass);
+
+                if (isStudentMode) {
+                    // NEW: Load the student's saved grid state for this slide
+                    slide.gridData = JSON.parse(JSON.stringify(studentWork[currentSlideIndex]));
+                }
+
+                textEditModal.classList.add('hidden');
+                tileEditControls.classList.add('hidden');
+                setPosModal.classList.add('hidden');
+                selectedCell = null;
+                activeColor = null; // NEW
+                updateColorPaletteSelection(); // NEW
+
+                buildGridCells();
+                stopExecution();
+                updateSlideControls();
+                clearLog(); // NEW
+                // DELETED: updateCommandSequence();
+
+                setTimeout(() => {
+                    resizeCanvasAndPath();
+                }, 50);
+            }
+
+            // --- NEW: Color Palette ---
+            function buildColorPalette() {
+                colorPaletteDiv.innerHTML = '';
+                Object.keys(INDI_COLORS).forEach(colorKey => {
+                    const color = INDI_COLORS[colorKey];
+                    const btn = document.createElement('button');
+                    btn.className = 'color-palette-btn h-12 rounded-lg shadow-lg border-2 border-white';
+                    btn.style.backgroundColor = color.hex;
+                    // MODIFIED: Use the full name from the object
+                    btn.title = `${color.name} (${colorKey})`; 
+                    btn.dataset.color = colorKey;
+                    btn.addEventListener('click', () => {
+                        setActiveColor(colorKey);
+                    });
+                    colorPaletteDiv.appendChild(btn);
+                });
+            }
+
+            function setActiveColor(colorKey) {
+                if (activeColor === colorKey) {
+                    activeColor = null; // Toggle off
+                } else {
+                    activeColor = colorKey;
+                }
+                updateColorPaletteSelection();
+            }
+
+            function updateColorPaletteSelection() {
+                document.querySelectorAll('#color-palette .color-palette-btn').forEach(btn => {
+                    if (btn.dataset.color === activeColor) {
+                        btn.classList.add('selected-color');
+                    } else {
+                        btn.classList.remove('selected-color');
+                    }
+                });
+                // Also update clear button
+                if (activeColor === 'clear') {
+                    clearColorBtn.classList.add('selected-color');
+                } else {
+                    clearColorBtn.classList.remove('selected-color');
+                }
+            }
+            // --- End Color Palette ---
+
+
+            function updateCellUI(cell, cellData) {
+                cell.innerHTML = '';
+                cell.style.backgroundColor = 'transparent'; // Reset background
+                cell.classList.remove('has-image', 'has-text');
+
+                if (cellData.type === 'image') {
+                    cell.innerHTML = `<img src="${cellData.value}" />`;
+                    cell.classList.add('has-image');
+                } else if (cellData.type === 'text') {
+                    const fontSize = cellData.fontSize || DEFAULT_FONT_SIZE;
+                    cell.innerHTML = `<div class="cell-text" style="font-size: ${fontSize}px;">${cellData.value}</div>`;
+                    cell.classList.add('has-text');
+                } else if (cellData.type === 'color') {
+                    // NEW: Show color tile
+                    cell.style.backgroundColor = INDI_COLORS[cellData.value]?.hex || '#cccccc';
+                }
+            }
+
+            function buildGridCells() {
+                gridContainer.innerHTML = '';
+                gridContainer.appendChild(pathCanvas);
+                gridContainer.appendChild(indiRobot); // NEW ID
+
+                gridContainer.style.gridTemplateRows = `repeat(${gridRows}, 1fr)`;
+                gridContainer.style.gridTemplateColumns = `repeat(${gridCols}, 1fr)`;
+
+                const slideData = lessonData[currentSlideIndex].gridData;
+
+                for (let r = 0; r < gridRows; r++) {
+                    for (let c = 0; c < gridCols; c++) {
+                        const cellData = slideData[r][c];
+                        const cell = document.createElement('div');
+                        cell.className = `grid-cell ${gameMode}-mode`;
+                        cell.dataset.row = r;
+                        cell.dataset.col = c;
+                        cell.dataset.id = cellData.id;
+
+                        // Teacher can drag image/text tiles
+                        if (!isStudentMode && (cellData.type === 'image' || cellData.type === 'text')) {
+                            cell.setAttribute('draggable', 'true');
+                        } else {
+                            cell.setAttribute('draggable', 'false');
+                        }
+                        
+                        cell.addEventListener('dragstart', handleDragStart);
+                        cell.addEventListener('dragover', handleDragOver);
+                        cell.addEventListener('drop', handleDrop);
+                        cell.addEventListener('dragend', handleDragEnd);
+
+                        updateCellUI(cell, cellData);
+
+                        cell.addEventListener('click', () => handleCellClick(cell, r, c));
+                        gridContainer.appendChild(cell);
+                    }
+                }
+
+                if (isStudentMode) {
+                    gridContainer.querySelectorAll('.grid-cell').forEach(el => {
+                        el.classList.add('student-mode');
+                        el.setAttribute('draggable', 'false');
+                        // Add class if it's an obstacle
+                        const r = el.dataset.row, c = el.dataset.col;
+                        const data = lessonData[currentSlideIndex].gridData[r][c];
+                        if (data.type === 'image' || data.type === 'text') {
+                            el.classList.add('has-image'); // Use has-image class for styling
+                        }
+                    });
+                }
+            }
+
+            // --- DRAG-N-DROP (Unchanged, only works for teacher text/image) ---
+            function handleDragStart(e) {
+                const cell = e.target;
+                const row = cell.dataset.row;
+                const col = cell.dataset.col;
+                const cellData = lessonData[currentSlideIndex].gridData[row][col];
+                if (isStudentMode || (cellData.type !== 'image' && cellData.type !== 'text')) {
+                    e.preventDefault(); return;
+                }
+                dragSourceCell = cell;
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', `${row},${col}`);
+                setTimeout(() => cell.classList.add('dragging'), 0);
+            }
+            function handleDragOver(e) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
+            function handleDrop(e) {
+                e.preventDefault(); e.stopPropagation();
+                if (isStudentMode || !dragSourceCell) return;
+                const targetCell = e.target.closest('.grid-cell');
+                if (!targetCell || targetCell === dragSourceCell) return;
+                const [sourceRow, sourceCol] = e.dataTransfer.getData('text/plain').split(',');
+                const sourceCellData = lessonData[currentSlideIndex].gridData[sourceRow][sourceCol];
+                const targetRow = targetCell.dataset.row;
+                const targetCol = targetCell.dataset.col;
+                const targetCellData = lessonData[currentSlideIndex].gridData[targetRow][targetCol];
+                lessonData[currentSlideIndex].gridData[sourceRow][sourceCol] = targetCellData;
+                lessonData[currentSlideIndex].gridData[targetRow][targetCol] = sourceCellData;
+                updateCellUI(dragSourceCell, targetCellData);
+                updateCellUI(targetCell, sourceCellData);
+                if (dragSourceCell === selectedCell || targetCell === selectedCell) {
+                    selectedCell?.classList.remove('selected');
+                    selectedCell = null;
+                    tileEditControls.classList.add('hidden');
+                }
+            }
+            function handleDragEnd(e) { dragSourceCell?.classList.remove('dragging'); dragSourceCell = null; }
+            // --- END OF DRAG-N-DROP ---
+
+            function openTextEditModal(row, col) {
+                textEditModal.classList.add('hidden'); 
+                const cellData = lessonData[currentSlideIndex].gridData[row][col];
+                const currentText = cellData.type === 'text' ? cellData.value : '';
+                const currentSize = cellData.fontSize || DEFAULT_FONT_SIZE;
+                textEditModal.dataset.row = row;
+                textEditModal.dataset.col = col;
+                tileTextInput.value = currentText;
+                textModalCurrentSize.textContent = currentSize;
+                textEditModal.classList.remove('hidden');
+                tileTextInput.focus();
+                tileEditControls.classList.remove('hidden');
+            }
+            
+            // --- MODIFIED: handleCellClick now stamps colors ---
+            function handleCellClick(cell, row, col) {
+                const cellData = lessonData[currentSlideIndex].gridData[row][col];
+
+                // Student Mode: Can't click on obstacles
+                if (isStudentMode && (cellData.type === 'image' || cellData.type === 'text')) {
+                    showToast("This is an obstacle, you can't place a color here.", 2000);
+                    return;
+                }
+
+                // --- NEW: Color Stamping Logic ---
+                if (activeColor) {
+                    if (activeColor === 'clear') {
+                        // Clear a color or text/image (if teacher)
+                        if (cellData.type === 'color' || !isStudentMode) {
+                            cellData.type = 'empty';
+                            cellData.value = '';
+                            cellData.fontSize = DEFAULT_FONT_SIZE;
+                            updateCellUI(cell, cellData);
+                        }
+                    } else {
+                        // Stamp the active color
+                        cellData.type = 'color';
+                        cellData.value = activeColor;
+                        cellData.fontSize = DEFAULT_FONT_SIZE; // Reset font size
+                        updateCellUI(cell, cellData);
+                    }
+                    // In student mode, update the studentWork grid
+                    if (isStudentMode) {
+                        studentWork[currentSlideIndex].gridData[row][col] = { ...cellData };
+                    }
+                    return; // Stamping a color doesn't "select" the cell for editing
+                }
+                // --- END: Color Stamping Logic ---
+
+                // If no color is active, proceed with "select" logic (Teacher only)
+                if (isStudentMode) return;
+
+                textEditModal.classList.add('hidden');
+                tileChoiceModal.classList.add('hidden');
+                setPosModal.classList.add('hidden');
+                tileEditControls.classList.add('hidden');
+                
+                if (selectedCell) selectedCell.classList.remove('selected');
+                if (selectedCell === cell) { selectedCell = null; return; }
+
+                selectedCell = cell;
+                selectedCell.classList.add('selected');
+                
+                if (gameMode === 'image') {
+                    openImageUploader(row, col);
+                } else if (gameMode === 'text') {
+                    openTextEditModal(row, col);
+                } else if (gameMode === 'ai') {
+                    openAIModal(row, col);
+                } else if (gameMode === 'unbox') {
+                    tileChoiceModal.dataset.row = row;
+                    tileChoiceModal.dataset.col = col;
+                    tileChoiceModal.classList.remove('hidden');
+                    tileEditControls.classList.remove('hidden');
+                }
+            }
+            
+            // --- UNBOX Helper functions ---
+            function openImageUploader(row, col) {
+                const input = document.createElement('input');
+                input.type = 'file';
+                input.accept = 'image/*';
+                input.onchange = (e) => {
+                    const file = e.target.files[0];
+                    if (file) {
+                        const reader = new FileReader();
+                        reader.onload = (event) => {
+                            const imageUrl = event.target.result;
+                            const cellData = lessonData[currentSlideIndex].gridData[row][col];
+                            cellData.type = 'image';
+                            cellData.value = imageUrl;
+                            cellData.fontSize = DEFAULT_FONT_SIZE;
+                            const cell = gridContainer.querySelector(`.grid-cell[data-row='${row}'][data-col='${col}']`);
+                            updateCellUI(cell, cellData);
+                        };
+                        reader.readAsDataURL(file);
+                    }
+                };
+                input.click();
+            }
+            function openTextEditor(row, col) { openTextEditModal(row, col); }
+            function openAIModal(row, col) {
+                aiPromptInput.value = '';
+                aiModal.classList.remove('hidden');
+                aiModalGenerate.dataset.row = row;
+                aiModalGenerate.dataset.col = col;
+                aiPromptInput.focus();
+            }
+            // NEW: Open palette for color choice
+            function openColorEditor(row, col) {
+                showToast("Select a color from the palette and click the tile.", 3000);
+                // Unselect cell so the next click stamps
+                if (selectedCell) {
+                    selectedCell.classList.remove('selected');
+                    selectedCell = null;
+                }
+                tileEditControls.classList.add('hidden');
+            }
+            // --- End of UNBOX helpers ---
+
+            function updateSlideControls() {
+                slideControls.counter.textContent = `Slide ${currentSlideIndex + 1} / ${lessonData.length}`;
+                slideControls.prev.disabled = (currentSlideIndex === 0);
+                slideControls.next.disabled = (currentSlideIndex === lessonData.length - 1);
+                slideControls.delete.disabled = (lessonData.length <= 1);
+            }
+
+            // --- Command Functions (DELETED/REWRITTEN) ---
+            
+            // DELETED: addCommand(cmd)
+            // DELETED: updateCommandSequence()
+
+            function resetIndiToStart() {
+                const initialState = lessonData[currentSlideIndex].initialIndiState;
+                // NEW: Explicitly set visualRot to 0
+                indiState = { 
+                    ...initialState,
+                    visualRot: 0 // Visual rotation is ALWAYS 0 on reset
+                };
+                pathHistory = [{ ...indiState }];
+                updateIndiPosition(); // This will now use indiState.visualRot (which is 0)
+                updateIndiInfo();
+                redrawFullPath();
+            }
+
+            function stopExecution() {
+                isExecuting = false;
+                goBtn.disabled = false;
+                window.speechSynthesis.cancel();
+                resetIndiToStart();
+                
+                // NEW: Reset the visual appearance of the start tile when simulation stops.
+                // This cleans up the temporary "Go" tile added at the start of execution.
+                try {
+                    const startState = lessonData[currentSlideIndex].initialIndiState;
+                    const startCellData = lessonData[currentSlideIndex].gridData[startState.row][startState.col];
+                    const startCell = gridContainer.querySelector(`.grid-cell[data-row='${startState.row}'][data-col='${startState.col}']`);
+                    if (startCell) {
+                        updateCellUI(startCell, startCellData);
+                    }
+                } catch (e) {
+                    console.warn("Could not reset start cell UI.", e);
+                }
+            }
+            
+            // --- NEW: Indi Simulation Logic ---
+            async function executeCommands() {
+                if (isExecuting) return;
+                isExecuting = true;
+                goBtn.disabled = true;
+                clearLog();
+                
+                resetIndiToStart();
+
+                // NEW: Visually place a "Go" tile at the start position as a cue.
+                const startState = lessonData[currentSlideIndex].initialIndiState;
+                const startCell = gridContainer.querySelector(`.grid-cell[data-row='${startState.row}'][data-col='${startState.col}']`);
+                const startCellData = lessonData[currentSlideIndex].gridData[startState.row][startState.col];
+                
+                if (startCell) {
+                    startCell.style.backgroundColor = INDI_COLORS.green.hex;
+                }
+                
+                await new Promise(resolve => setTimeout(resolve, 50));
+                
+                const gridData = lessonData[currentSlideIndex].gridData;
+
+                try {
+                    let safetyBreak = 0;
+                    const MAX_STEPS = (gridRows * gridCols) * 2; // Generous step limit
+                    
+                    while (isExecuting && safetyBreak < MAX_STEPS) {
+                        safetyBreak++;
+                        let { row, col, dir } = indiState; // 'dir' is logical direction
+                        
+                        // --- LOGIC CHANGE: Check CURRENT tile, not next tile ---
+                        
+                        // 1. Get current cell data
+                        const currentCell = gridData[row][col];
+                        let action = 'GO'; // Default for empty
+                        let colorName = 'Empty';
+                        
+                        // Check if this is the very first step on the (visual) start tile
+                        if (safetyBreak === 1 && row === startState.row && col === startState.col) {
+                            action = 'GO';
+                            colorName = 'green';
+                            logMessage("On start tile. Moving forward.");
+                        } else if (currentCell.type === 'color') {
+                            colorName = currentCell.value;
+                            action = INDI_COLORS[colorName]?.action || 'STOP';
+                        } else if (currentCell.type === 'image' || currentCell.type === 'text') {
+                            // This case should rarely happen if move logic is correct,
+                            // but if we land on an obstacle, we must stop.
+                            logMessage(`Landed on obstacle! (${currentCell.value || 'Image'})`, 'error');
+                            action = 'STOP'; 
+                        }
+
+                        // 2. Perform action
+                        let waitTime = 500;
+                        let moved = false;
+                        let actionJustPerformed = action; // NEW: Store the action
+                        
+                        switch (action) {
+                            case 'GO':
+                            case 'SLOW':
+                                logMessage(safetyBreak > 1 ? `On ${colorName}. Moving forward.` : `On Start. Moving forward.`);
+                                
+                                // 3. Check for walls/obstacles BEFORE moving
+                                let nextRow = row, nextCol = col;
+                                if (dir === 0) nextRow--; // N
+                                else if (dir === 1) { nextRow--; nextCol++; } // NE
+                                else if (dir === 2) nextCol++; // E
+                                else if (dir === 3) { nextRow++; nextCol++; } // SE
+                                else if (dir === 4) nextRow++; // S
+                                else if (dir === 5) { nextRow++; nextCol--; } // SW
+                                else if (dir === 6) nextCol--; // W
+                                else if (dir === 7) { nextRow--; nextCol--; } // NW
+
+                                // 3a. Boundary check
+                                if (nextRow < 0 || nextRow >= gridRows || nextCol < 0 || nextCol >= gridCols) {
+                                    logMessage("Hit a wall! (Boundary)"); // <-- FIX: Removed 'error'
+                                    isExecuting = false;
+                                    break;
+                                }
+                                
+                                // 3b. Obstacle check
+                                const nextCell = gridData[nextRow][nextCol];
+                                if (nextCell.type === 'image' || nextCell.type === 'text') {
+                                    logMessage(`Hit an obstacle! (${nextCell.value || 'Image'})`, 'error');
+                                    isExecuting = false;
+                                    break; 
+                                }
+                                
+                                // 3c. All clear, update position
+                                indiState.row = nextRow;
+                                indiState.col = nextCol;
+                                moved = true;
+                                // MODIFIED: Make GO waitTime match CSS transition time (300ms) for smooth movement.
+                                waitTime = (action === 'SLOW') ? 1000 : 300; 
+                                break;
+                                
+                            case 'STOP':
+                                logMessage(`On ${colorName}. Stopping.`, 'success');
+                                isExecuting = false;
+                                break;
+                            case 'TURN_L_90':
+                                logMessage(`On ${colorName}. Turning Left 90°`);
+                                indiState.dir = (dir + 6) % 8; // -2 (Logical)
+                                indiState.visualRot = (indiState.visualRot || 0) - 90; // (Visual)
+                                break;
+                            case 'TURN_R_90':
+                                logMessage(`On ${colorName}. Turning Right 90°`);
+                                indiState.dir = (dir + 2) % 8; // +2 (Logical)
+                                indiState.visualRot = (indiState.visualRot || 0) + 90; // (Visual)
+                                break;
+                            case 'TURN_L_45':
+                                logMessage(`On ${colorName}. Turning Left 45°`);
+                                indiState.dir = (dir + 7) % 8; // -1 (Logical)
+                                indiState.visualRot = (indiState.visualRot || 0) - 45; // (Visual)
+                                break;
+                            case 'TURN_R_45':
+                                logMessage(`On ${colorName}. Turning Right 45°`);
+                                indiState.dir = (dir + 1) % 8; // +1 (Logical)
+                                indiState.visualRot = (indiState.visualRot || 0) + 45; // (Visual)
+                                break;
+                            case 'SPIN':
+                                logMessage(`On ${colorName}. Spinning!`);
+                                indiState.dir = (dir + 4) % 8; // 180 turn (Logical)
+                                indiState.visualRot = (indiState.visualRot || 0) + 180; // (Visual)
+                                break;
+                        }
+                        
+                        // --- NEW: Handle post-action movement ---
+                        // If the action was a turn/spin (and not a stop/move), 
+                        // we must now move forward one tile.
+                        if (isExecuting && actionJustPerformed !== 'STOP' && !moved) {
+                            logMessage(`... now moving forward off ${colorName} tile.`);
+                            
+                            // Get new direction (in case we just turned)
+                            let currentDir = indiState.dir;
+                            let nextRow = indiState.row, nextCol = indiState.col;
+                            
+                            if (currentDir === 0) nextRow--; // N
+                            else if (currentDir === 1) { nextRow--; nextCol++; } // NE
+                            else if (currentDir === 2) nextCol++; // E
+                            else if (currentDir === 3) { nextRow++; nextCol++; } // SE
+                            else if (currentDir === 4) nextRow++; // S
+                            else if (currentDir === 5) { nextRow++; nextCol--; } // SW
+                            else if (currentDir === 6) nextCol--; // W
+                            else if (currentDir === 7) { nextRow--; nextCol--; } // NW
+
+                            // 3a. Boundary check
+                            if (nextRow < 0 || nextRow >= gridRows || nextCol < 0 || nextCol >= gridCols) {
+                                logMessage("Hit a wall! (Boundary)"); // <-- FIX: Removed 'error'
+                                isExecuting = false;
+                            } 
+                            // 3b. Obstacle check
+                            else {
+                                const nextCell = gridData[nextRow][nextCol];
+                                if (nextCell.type === 'image' || nextCell.type === 'text') {
+                                    logMessage(`Hit an obstacle! (${nextCell.value || 'Image'})`, 'error');
+                                    isExecuting = false; 
+                                } 
+                                // 3c. All clear, update position
+                                else {
+                                    indiState.row = nextRow;
+                                    indiState.col = nextCol;
+                                    moved = true; // We have now moved
+                                    // NEW: Set waitTime to match animation for smooth turns
+                                    waitTime = 300;
+                                }
+                            }
+                        }
+                        // --- END: Handle post-action movement ---
+
+
+                        // NEW: After the first step, reset the start cell's visual
+                        if (safetyBreak === 1 && startCell) {
+                            updateCellUI(startCell, startCellData);
+                        }
+                        
+                        // --- MODIFIED: Swapped order ---
+                        
+                        // 1. Start the car's visual animation
+                        updateIndiPosition(); // This will now use indiState.visualRot
+                        updateIndiInfo();
+                        
+                        if (!isExecuting) break;
+
+                        // --- NEW: Modified wait logic for smoother path drawing ---
+                        if (moved) {
+                            // Wait a tiny fraction of the animation time
+                            await new Promise(resolve => setTimeout(resolve, 180)); 
+                            
+                            // 3. Draw the path line *while* the car is still moving
+                            pathHistory.push({ ...indiState });
+                            redrawFullPath();
+
+                            // 2. Wait for the *rest* of the animation to complete
+                            if (isExecuting) {
+                                // e.g., waitTime (300ms) - 10ms = 290ms
+                                // --- FIX: Reverted 180 back to 10 for a smoother effect ---
+                                await new Promise(resolve => setTimeout(resolve, Math.max(0, waitTime - 10))); 
+                            }
+                        } else {
+                            // If we didn't move (e.g., just a turn), wait the full time
+                            if (isExecuting) {
+                                await new Promise(resolve => setTimeout(resolve, waitTime));
+                            }
+                        }
+                        // --- END: Modified wait logic ---
+
+                        // DELETED: Old path drawing logic was here
+                    }
+                    
+                    if (safetyBreak >= MAX_STEPS) {
+                        logMessage("Simulation stopped (max steps reached).", 'error');
+                    }
+
+                } catch (err) {
+                    console.error("Error during command execution:", err);
+                    logMessage(`Runtime Error: ${err.message}`, 'error');
+                } finally {
+                    isExecuting = false;
+                    goBtn.disabled = false;
+                }
+            }
+            // --- END NEW Simulation ---
+
+            async function generatePhysicalMatPDF() {
+                if (isStudentMode) {
+                    window.indiApp.showToast("This feature is for teachers only.", 2000);
+                    return;
+                }
+                const { jsPDF } = window.jspdf;
+                showToast('Generating Physical Mat PDF...', 5000);
+                const pdf = new jsPDF({ orientation: 'portrait', unit: 'in', format: 'letter' });
+                const pageWidth = 8.5, pageHeight = 11, margin = 0.5, tileWidth = 5, tileHeight = 5;
+                const xPos = (pageWidth - tileWidth) / 2, yPosTop = margin, yPosBottom = margin + tileWidth + margin;
+                let tileIndex = 0;
+
+                for (let i = 0; i < lessonData.length; i++) {
+                    const slide = lessonData[i];
+                    // Filter for non-empty tiles
+                    const contentTiles = slide.gridData.flat().filter(cellData => cellData.type !== 'empty');
+
+                    for (const cellData of contentTiles) {
+                        let yPos = (tileIndex % 2 === 0) ? yPosTop : yPosBottom;
+                        if (tileIndex > 0 && tileIndex % 2 === 0) {
+                            pdf.addPage();
+                        }
+
+                        pdf.setDrawColor(200, 200, 200);
+                        pdf.setLineWidth(0.01);
+                        pdf.rect(xPos, yPos, tileWidth, tileHeight);
+
+                        if (cellData.type === 'image') {
+                            try {
+                                pdf.addImage(cellData.value, 'PNG', xPos, yPos, tileWidth, tileHeight);
+                            } catch (e) {
+                                console.error("Error adding image to PDF:", e);
+                                pdf.setFontSize(10); pdf.setTextColor(255, 0, 0);
+                                pdf.text("Error loading image", xPos + 0.1, yPos + 0.1);
+                                pdf.setTextColor(0, 0, 0);
+                            }
+                        } else if (cellData.type === 'text') {
+                            const text = cellData.value, fontSize = cellData.fontSize || DEFAULT_FONT_SIZE;
+                            const fontSizeInPoints = fontSize * 0.75;
+                            pdf.setFontSize(fontSizeInPoints); pdf.setFont('helvetica', 'normal');
+                            const textLines = pdf.splitTextToSize(text, tileWidth - (margin * 2));
+                            const textBlockHeight = (textLines.length * fontSizeInPoints) / 72;
+                            const textYCenter = yPos + (tileHeight / 2) - (textBlockHeight / 2);
+                            pdf.text(textLines, xPos + (tileWidth / 2), textYCenter, { align: 'center', baseline: 'top' });
+                        } else if (cellData.type === 'color') {
+                            // NEW: Add colored tile to PDF
+                            const colorHex = INDI_COLORS[cellData.value]?.hex;
+                            if (colorHex) {
+                                pdf.setFillColor(colorHex);
+                                pdf.rect(xPos, yPos, tileWidth, tileHeight, 'F');
+                            }
+                        }
+                        tileIndex++;
+                    }
+                }
+                if (tileIndex === 0) {
+                    showToast('No content found on the mat to print.', 3000);
+                } else {
+                    pdf.save('indi-physical-mat-tiles.pdf');
+                    showToast('Physical Mat PDF has been downloaded!', 3000);
+                }
+            }
+
+            async function generateAiImage() {
+                const prompt = aiPromptInput.value;
+                if (!prompt) {
+                    window.indiApp.showToast("Please enter a prompt.", 2000);
+                    return;
+                }
+                const { row, col } = aiModalGenerate.dataset;
+                aiModalLoader.classList.remove('hidden');
+                aiModalGenerate.disabled = true;
+                aiPromptInput.disabled = true;
+
+                try {
+                    const { getApiKey } = window.firebaseServices;
+                    const userApiKey = await getApiKey();
+                    if (!userApiKey) {
+                        window.indiApp.showToast("Add your Google AI API key in 'Settings'.", 3000);
+                        aiModal.classList.add('hidden');
+                        return;
+                    }
+                    const apiKey = userApiKey;
+                    const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${apiKey}`;
+                    const payload = { instances: { prompt: prompt }, parameters: { "sampleCount": 1 } };
+                    const response = await fetch(apiUrl, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+                    if (!response.ok) {
+                        const errorBody = await response.text();
+                        console.error("API Error Response:", errorBody);
+                        throw new Error(`Google API error: ${response.status} ${response.statusText}.`);
+                    }
+                    const result = await response.json();
+                    if (result.predictions && result.predictions.length > 0 && result.predictions[0].bytesBase64Encoded) {
+                        const imageUrl = `data:image/png;base64,${result.predictions[0].bytesBase64Encoded}`;
+                        const cellData = lessonData[currentSlideIndex].gridData[row][col];
+                        cellData.type = 'image';
+                        cellData.value = imageUrl;
+                        cellData.fontSize = DEFAULT_FONT_SIZE;
+                        const cell = gridContainer.querySelector(`.grid-cell[data-row='${row}'][data-col='${col}']`);
+                        if (cell) updateCellUI(cell, cellData);
+                        aiModal.classList.add('hidden');
+                    } else {
+                        throw new Error("Invalid API response format.");
+                    }
+                } catch (error) {
+                    console.error("AI Image Generation Error:", error);
+                    window.indiApp.showToast(`Failed to generate image: ${error.message}`, 5000);
+                } finally {
+                    aiModalLoader.classList.add('hidden');
+                    aiModalGenerate.disabled = false;
+                    aiPromptInput.disabled = false;
+                }
+            }
+
+            // --- Student Mode Functionality ---
+            saveWorkBtn.addEventListener('click', () => {
+                // NEW: Save the current gridData state
+                studentWork[currentSlideIndex] = JSON.parse(JSON.stringify(lessonData[currentSlideIndex].gridData));
+                showToast(`Work saved for Slide ${currentSlideIndex + 1}!`, 2000);
+
+                if (!studentName) {
+                    studentNameModal.classList.remove('hidden');
+                    studentNameInput.focus();
+                } else {
+                    submitStudentWork();
+                }
+            });
+
+            studentNameCancel.addEventListener('click', () => studentNameModal.classList.add('hidden'));
+            studentNameSubmit.addEventListener('click', () => {
+                const name = studentNameInput.value.trim();
+                if (name) {
+                    studentName = name;
+                    studentNameModal.classList.add('hidden');
+                    submitStudentWork();
+                } else {
+                    window.indiApp.showToast("Please enter your name.", 2000);
+                }
+            });
+
+            async function submitStudentWork() {
+                if (!isStudentMode || !currentStudentLessonId || !studentName) {
+                    console.error("Missing data for submission");
+                    return;
+                }
+                showToast("Submitting your work...", 2000);
+                const { db, appId, addDoc, collection, getAuth } = window.firebaseServices;
+                try {
+                    const auth = getAuth();
+                    const userId = auth.currentUser ? auth.currentUser.uid : 'anonymous-' + crypto.randomUUID();
+                    const submissionsCollectionPath = `artifacts/${appId}/public/data/student-submissions`;
+                    
+                    // NEW: Save the studentWork array (which contains gridData objects)
+                    const docRef = await addDoc(collection(db, submissionsCollectionPath), {
+                        studentName: studentName,
+                        studentId: userId,
+                        lessonId: currentStudentLessonId,
+                        // NEW: Stringify the array of grid data
+                        work: JSON.stringify(studentWork.map(gridData => JSON.stringify(gridData))),
+                        submittedAt: new Date().toISOString()
+                    });
+                    console.log("Work submitted with ID:", docRef.id);
+                    showToast("Work submitted successfully!", 3000);
+                } catch (e) {
+                    console.error("Error submitting work:", e);
+                    showToast("Error submitting work.", 3000);
+                }
+            }
+
+            // --- NEW: Report Generation for Indi ---
+            exportReportBtn.addEventListener('click', async () => {
+                const { jsPDF } = window.jspdf;
+                showToast('Generating report... Please wait.', 5000);
+                reportGenerator.innerHTML = '';
+                reportGenerator.classList.remove('hidden');
+                const pdf = new jsPDF({ orientation: 'portrait', unit: 'px', format: 'a4' });
+                const pageWidth = pdf.internal.pageSize.getWidth();
+                const pageHeight = pdf.internal.pageSize.getHeight();
+                const margin = 20, usableWidth = pageWidth - (margin * 2);
+                let yPos = margin;
+                pdf.setFontSize(22); pdf.setFont('helvetica', 'bold');
+                pdf.text("Indi Lesson Report", pageWidth / 2, yPos, { align: 'center' });
+                yPos += 30;
+                pdf.setFontSize(12); pdf.setFont('helvetica', 'normal');
+                pdf.text(`Student: ${studentName || '(Student Name)'}`, margin, yPos);
+                pdf.text(`Date: ${new Date().toLocaleDateString()}`, pageWidth - margin, yPos, { align: 'right' });
+                yPos += 20;
+
+                for (let i = 0; i < lessonData.length; i++) {
+                    const slide = lessonData[i];
+                    // Get the student's grid for this slide
+                    const studentGridData = studentWork[i] || slide.gridData;
+
+                    const sectionHeight = 250;
+                    if (yPos + sectionHeight > pageHeight - margin) {
+                        pdf.addPage();
+                        yPos = margin;
+                    }
+                    pdf.setFontSize(16); pdf.setFont('helvetica', 'bold');
+                    pdf.text(`Slide ${i + 1}: ${slide.instruction}`, margin, yPos);
+                    yPos += 20;
+
+                    const tempGrid = document.createElement('div');
+                    tempGrid.id = 'temp-grid';
+                    tempGrid.style.width = '800px'; tempGrid.style.height = '800px';
+                    tempGrid.style.position = 'absolute'; tempGrid.style.left = '-9999px';
+                    reportGenerator.appendChild(tempGrid);
+                    tempGrid.style.display = 'grid';
+                    tempGrid.style.gridTemplateRows = `repeat(${slide.gridRows}, 1fr)`;
+                    tempGrid.style.gridTemplateColumns = `repeat(${slide.gridCols}, 1fr)`;
+                    tempGrid.style.border = '2px solid #333';
+
+                    studentGridData.flat().forEach(cellData => {
+                        const cell = document.createElement('div');
+                        cell.className = 'grid-cell';
+                        cell.style.border = '1px solid #ccc';
+                        cell.style.width = `${800 / slide.gridCols}px`;
+                        cell.style.height = `${800 / slide.gridRows}px`;
+                        if (cellData.type === 'image') {
+                            cell.innerHTML = `<img src="${cellData.value}" style="width:100%;height:100%;object-fit:cover;">`;
+                        } else if (cellData.type === 'text') {
+                            cell.textContent = cellData.value;
+                            cell.style.fontSize = `${cellData.fontSize || DEFAULT_FONT_SIZE}px`;
+                            cell.style.display = 'flex'; cell.style.alignItems = 'center';
+                            cell.style.justifyContent = 'center'; cell.style.wordBreak = 'break-word';
+                        } else if (cellData.type === 'color') {
+                            cell.style.backgroundColor = INDI_COLORS[cellData.value]?.hex || '#ccc';
+                        }
+                        tempGrid.appendChild(cell);
+                    });
+
+                    // We are NOT adding the path to the PDF, just the student's grid.
+                    // This is simpler and more representative of their "work".
+                    try {
+                        const canvas = await html2canvas(tempGrid, { useCORS: true, scale: 1 });
+                        const imgData = canvas.toDataURL('image/png');
+                        const imgSize = usableWidth * 0.8; // Make grid larger
+                        const imgX = (pageWidth - imgSize) / 2; // Center it
+                        pdf.addImage(imgData, 'PNG', imgX, yPos, imgSize, imgSize);
+                        yPos += imgSize + 20;
+                    } catch (e) {
+                        console.error("html2canvas error:", e);
+                        pdf.setFont('helvetica', 'normal');
+                        pdf.text('Error generating grid image.', margin, yPos, { color: 'red' });
+                        yPos += 20;
+                    }
+                    reportGenerator.innerHTML = '';
+                    yPos += 10;
+                }
+                pdf.save('indi-report.pdf');
+                reportGenerator.classList.add('hidden');
+            });
+
+
+            // --- Path Drawing ---
+            function resizeCanvasAndPath() {
+                const rect = gridContainer.getBoundingClientRect();
+                if (rect.width > 0 && rect.height > 0) {
+                    pathCanvas.width = rect.width;
+                    pathCanvas.height = rect.height;
+                    // MODIFIED: Remove '0' override.
+                    updateIndiPosition();
+                    redrawFullPath();
+                }
+            }
+
+            // NEW: Updated for 8 directions and visual override
+            function updateIndiPosition(pos = indiState) { // Removed visualRotationOverride
+                if (!gridContainer.offsetWidth || !gridContainer.offsetHeight) return;
+                const cellWidth = gridContainer.offsetWidth / gridCols;
+                const cellHeight = gridContainer.offsetHeight / gridRows;
+                indiRobot.style.width = `${cellWidth}px`;
+                indiRobot.style.height = `${cellHeight}px`;
+                indiRobot.style.top = `${pos.row * cellHeight}px`;
+                indiRobot.style.left = `${pos.col * cellWidth}px`;
+                
+                // NEW: Logic to determine rotation
+                // Always use the visualRot property from the state
+                indiRobot.style.transform = `rotate(${pos.visualRot || 0}deg)`;
+            }
+
+            // NEW: Updated for 8 directions
+            function updateIndiInfo() {
+                posRowInput.value = indiState.row + 1; // 1-indexed from top
+                posColInput.value = indiState.col + 1; // 1-indexed from left
+                dirSelectInput.value = indiState.dir;
+            }
+
+            function redrawFullPath() {
+                pathCtx.clearRect(0, 0, pathCanvas.width, pathCanvas.height);
+                if (pathHistory.length < 1) return;
+                const cellWidth = pathCanvas.width / gridCols;
+                const cellHeight = pathCanvas.height / gridRows;
+                pathCtx.strokeStyle = pathColorPicker.value;
+                pathCtx.lineWidth = Math.max(5, cellWidth * 0.1);
+                pathCtx.lineCap = 'round';
+                pathCtx.lineJoin = 'round';
+                const startPos = pathHistory[0];
+                pathCtx.beginPath();
+                pathCtx.moveTo(startPos.col * cellWidth + cellWidth / 2, startPos.row * cellHeight + cellHeight / 2);
+                for (let i = 1; i < pathHistory.length; i++) {
+                    const pos = pathHistory[i];
+                    pathCtx.lineTo(pos.col * cellWidth + cellWidth / 2, pos.row * cellHeight + cellHeight / 2);
+                }
+                pathCtx.stroke();
+                pathCtx.fillStyle = 'green';
+                pathCtx.beginPath();
+                pathCtx.arc(startPos.col * cellWidth + cellWidth / 2, startPos.row * cellHeight + cellHeight / 2, pathCtx.lineWidth, 0, 2 * Math.PI);
+                pathCtx.fill();
+                if (pathHistory.length > 1) {
+                    const endPos = pathHistory[pathHistory.length - 1];
+                    pathCtx.fillStyle = pathColorPicker.value;
+                    pathCtx.beginPath();
+                    pathCtx.arc(endPos.col * cellWidth + cellWidth / 2, endPos.row * cellHeight + cellHeight / 2, pathCtx.lineWidth, 0, 2 * Math.PI);
+                    pathCtx.fill();
+                }
+            }
+
+            function changeTextModalFontSize(direction) {
+                let currentSize = parseInt(textModalCurrentSize.textContent, 10);
+                currentSize += (direction * FONT_STEP);
+                currentSize = Math.max(MIN_FONT_SIZE, Math.min(MAX_FONT_SIZE, currentSize));
+                textModalCurrentSize.textContent = currentSize;
+                tileTextInput.style.fontSize = `${currentSize}px`;
+            }
+            
+            textModalCancelBtn.addEventListener('click', () => {
+                textEditModal.classList.add('hidden');
+                selectedCell?.classList.remove('selected');
+                selectedCell = null;
+                tileEditControls.classList.add('hidden');
+            });
+            textModalSaveBtn.addEventListener('click', () => {
+                if (!selectedCell) return;
+                const row = textEditModal.dataset.row;
+                const col = textEditModal.dataset.col;
+                const text = tileTextInput.value;
+                const currentSize = parseInt(textModalCurrentSize.textContent, 10);
+                const cellData = lessonData[currentSlideIndex].gridData[row][col];
+                cellData.type = 'text';
+                cellData.value = text;
+                cellData.fontSize = currentSize;
+                updateCellUI(selectedCell, cellData);
+                textEditModal.classList.add('hidden');
+                selectedCell.classList.remove('selected');
+                selectedCell = null;
+                tileEditControls.classList.add('hidden');
+                showToast('Tile text updated!', 1500);
+            });
+            textModalSizeUp.addEventListener('click', () => changeTextModalFontSize(1));
+            textModalSizeDown.addEventListener('click', () => changeTextModalFontSize(-1));
+
+            // --- Event Listeners (Rest of App) ---
+            startImageBtn.addEventListener('click', () => startGame('image'));
+            startTextBtn.addEventListener('click', () => startGame('text'));
+            startAiBtn.addEventListener('click', () => startGame('ai'));
+            startUnboxBtn.addEventListener('click', () => startGame('unbox'));
+            newGameBtn.addEventListener('click', () => window.location.reload());
+            slideControls.prev.addEventListener('click', () => loadSlide(currentSlideIndex - 1));
+            slideControls.next.addEventListener('click', () => loadSlide(currentSlideIndex + 1));
+            slideControls.add.addEventListener('click', () => {
+                const currentSlide = lessonData[currentSlideIndex];
+                const newSlide = JSON.parse(JSON.stringify(currentSlide));
+                newSlide.id = crypto.randomUUID();
+                lessonData.splice(currentSlideIndex + 1, 0, newSlide);
+                if (isStudentMode) {
+                    // NEW: Add a copy of the new slide's grid data
+                    studentWork.splice(currentSlideIndex + 1, 0, JSON.parse(JSON.stringify(newSlide.gridData)));
+                }
+                loadSlide(currentSlideIndex + 1);
+            });
+            slideControls.delete.addEventListener('click', () => {
+                if (lessonData.length > 1) {
+                    lessonData.splice(currentSlideIndex, 1);
+                    if (isStudentMode) {
+                        studentWork.splice(currentSlideIndex, 1);
+                    }
+                    if (currentSlideIndex >= lessonData.length) {
+                        currentSlideIndex = lessonData.length - 1;
+                    }
+                    loadSlide(currentSlideIndex);
+                }
+            });
+
+            clearTileBtn.addEventListener('click', () => {
+                if (selectedCell) {
+                    const row = selectedCell.dataset.row;
+                    const col = selectedCell.dataset.col;
+                    const cellData = lessonData[currentSlideIndex].gridData[row][col];
+                    cellData.type = 'empty';
+                    cellData.value = '';
+                    cellData.fontSize = DEFAULT_FONT_SIZE;
+                    updateCellUI(selectedCell, cellData);
+                    selectedCell.classList.remove('selected');
+                    selectedCell = null;
+                    textEditModal.classList.add('hidden');
+                    tileEditControls.classList.add('hidden');
+                    showToast('Tile cleared!', 1500);
+                }
+            });
+
+            // --- UNBOX Modal Listeners ---
+            choiceCancelBtn.addEventListener('click', () => {
+                tileChoiceModal.classList.add('hidden');
+                if (selectedCell) {
+                    selectedCell.classList.remove('selected');
+                    selectedCell = null;
+                }
+                tileEditControls.classList.add('hidden');
+            });
+            choiceImageBtn.addEventListener('click', () => {
+                const { row, col } = tileChoiceModal.dataset;
+                tileChoiceModal.classList.add('hidden');
+                openImageUploader(row, col);
+            });
+            choiceTextBtn.addEventListener('click', () => {
+                const { row, col } = tileChoiceModal.dataset;
+                tileChoiceModal.classList.add('hidden');
+                openTextEditor(row, col);
+            });
+            choiceAIBtn.addEventListener('click', () => {
+                const { row, col } = tileChoiceModal.dataset;
+                tileChoiceModal.classList.add('hidden');
+                openAIModal(row, col);
+            });
+            // NEW: Color choice
+            choiceColorBtn.addEventListener('click', () => {
+                const { row, col } = tileChoiceModal.dataset;
+                tileChoiceModal.classList.add('hidden');
+                openColorEditor(row, col);
+            });
+            
+            instructionInput.addEventListener('change', () => {
+                if (!isStudentMode) {
+                    lessonData[currentSlideIndex].instruction = instructionInput.value;
+                    showToast('Instruction updated!', 1500);
+                }
+            });
+
+            printPhysicalMatBtn.addEventListener('click', generatePhysicalMatPDF);
+            aiModalCancel.addEventListener('click', () => aiModal.classList.add('hidden'));
+            aiModalGenerate.addEventListener('click', generateAiImage);
+
+            // --- NEW: Control Listeners ---
+            goBtn.addEventListener('click', executeCommands);
+            stopBtn.addEventListener('click', stopExecution);
+            
+            // NEW: Clear Color Listeners
+            clearColorBtn.addEventListener('click', () => setActiveColor('clear'));
+            clearGridBtn.addEventListener('click', () => {
+                const gridData = lessonData[currentSlideIndex].gridData;
+                for (let r = 0; r < gridRows; r++) {
+                    for (let c = 0; c < gridCols; c++) {
+                        const cellData = gridData[r][c];
+                        // Only clear colors. Leave obstacles/goals alone.
+                        if (cellData.type === 'color') {
+                            cellData.type = 'empty';
+                            cellData.value = '';
+                        }
+                    }
+                }
+                if (isStudentMode) {
+                    // Update student work grid
+                    studentWork[currentSlideIndex] = JSON.parse(JSON.stringify(gridData));
+                }
+                buildGridCells(); // Re-render
+                stopExecution(); // Reset robot
+                clearLog();
+                showToast("All color tiles cleared!", 2000);
+            });
+            // --- END NEW Control Listeners ---
+
+            pathColorPicker.addEventListener('input', () => redrawFullPath());
+
+            setPosBtn.addEventListener('click', () => {
+                if (isStudentMode) return;
+                posRowInput.value = indiState.row + 1; // 1-indexed from top
+                posColInput.value = indiState.col + 1; // 1-indexed from left
+                dirSelectInput.value = indiState.dir;
+                setPosModal.classList.remove('hidden');
+                posRowInput.focus();
+            });
+
+            setPosModalCancel.addEventListener('click', () => setPosModal.classList.add('hidden'));
+
+            setPosModalSave.addEventListener('click', () => {
+                if (isStudentMode) return; 
+                let newUIRow = parseInt(posRowInput.value, 10);
+                let newUICol = parseInt(posColInput.value, 10);
+                let newDir = parseInt(dirSelectInput.value, 10);
+                if (isNaN(newUIRow) || newUIRow < 1 || newUIRow > gridRows || isNaN(newUICol) || newUICol < 1 || newUICol > gridCols) {
+                    showToast(`Invalid Position. Row must be 1-${gridRows}, Col must be 1-${gridCols}.`, 3000);
+                    return; 
+                }
+                
+                // NEW: 1-indexed from TOP
+                const newInternalRow = newUIRow - 1;
+                const newInternalCol = newUICol - 1;
+
+                indiState = {
+                    row: newInternalRow,
+                    col: newInternalCol,
+                    dir: newDir,
+                    visualRot: 0 // visualRot is reset
+                };
+                lessonData[currentSlideIndex].initialIndiState = { ...indiState };
+
+                stopExecution();
+                setPosModal.classList.add('hidden');
+                showToast('Indi start position updated for this slide!');
+            });
+
+            function changeInstructionFontSize(direction) {
+                if (isStudentMode) return;
+                const slide = lessonData[currentSlideIndex];
+                let currentClass = slide.instructionFontSize || DEFAULT_INSTRUCTION_FONT;
+                let currentIndex = INSTRUCTION_FONT_SIZES.indexOf(currentClass);
+                if (currentIndex === -1) currentIndex = INSTRUCTION_FONT_SIZES.indexOf(DEFAULT_INSTRUCTION_FONT);
+                let newIndex = currentIndex + direction;
+                newIndex = Math.max(0, Math.min(INSTRUCTION_FONT_SIZES.length - 1, newIndex));
+                const newClass = INSTRUCTION_FONT_SIZES[newIndex];
+                instructionInput.classList.remove(...INSTRUCTION_FONT_SIZES);
+                instructionInput.classList.add(newClass);
+                slide.instructionFontSize = newClass;
+                showToast('Instruction font size updated!', 1500);
+            }
+            instructionSizeUpBtn.addEventListener('click', () => changeInstructionFontSize(1));
+            instructionSizeDownBtn.addEventListener('click', () => changeInstructionFontSize(-1));
+
+            // --- REPLACED: Read Aloud (TTS) Logic ---
+            function handleReadAloudClick() {
+                const text = instructionInput.value;
+                if (!text || text.trim() === '') {
+                    showToast("There's no instruction to read!", 2000);
+                    return;
+                }
+                if (!('speechSynthesis' in window)) {
+                    showToast("Your browser doesn't support this feature.", 3000);
+                    return;
+                }
+                window.speechSynthesis.cancel();
+                readAloudIcon.classList.add('hidden');
+                readAloudSpinner.classList.remove('hidden');
+                readAloudBtn.disabled = true;
+                const utterance = new SpeechSynthesisUtterance(text);
+                utterance.onend = () => {
+                    readAloudIcon.classList.remove('hidden');
+                    readAloudSpinner.classList.add('hidden');
+                    readAloudBtn.disabled = false;
+                };
+                utterance.onerror = (event) => {
+                    console.error("Speech synthesis error:", event.error);
+                    showToast("Sorry, an error occurred while reading.", 3000);
+                    readAloudIcon.classList.remove('hidden');
+                    readAloudSpinner.classList.add('hidden');
+                    readAloudBtn.disabled = false;
+                };
+                window.speechSynthesis.speak(utterance);
+            }
+            readAloudBtn.addEventListener('click', handleReadAloudClick);
+            
+            window.addEventListener('resize', resizeCanvasAndPath);
+
+            // --- PUBLIC API for Firebase script ---
+            return {
+                showToast: showToast,
+                loadSavedLesson: loadSavedLesson,
+                getLessonData: () => lessonData,
+                getGameMode: () => gameMode,
+                // NEW: Indi Image
+                getCustomIndiImage: () => customIndiImageUrl
+            };
+
+        })(); // End of indiApp object
+
+        document.addEventListener('DOMContentLoaded', () => {
+            console.log("Indi App Initialized.");
+            const galleryPromptVisual = document.getElementById('gallery-prompt-visual');
+            if (galleryPromptVisual) {
+                 if (window.innerWidth >= 640) {
+                    galleryPromptVisual.classList.remove('hidden');
+                }
+            }
+        });
+    </script>
+</body>
+</html>
