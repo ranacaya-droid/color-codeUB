@@ -31,6 +31,7 @@
             // --- END ADMIN FEATURE ---
             
             let currentUserId = null; // <-- FIX: Declare currentUserId here
+            let lessonCache = []; // <-- NEW: Declare lessonCache here
 
             // --- HELPER FUNCTION: Image Resizing ---
             function resizeImage(dataUrl, maxWidth = 256, maxHeight = 256, quality = 0.7) {
@@ -78,16 +79,21 @@
 
             // --- ENVIRONMENT VARIABLES (MANDATORY USE) ---
             const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
-            const firebaseConfig = {
-                apiKey: "AIzaSyBXqG7qw33MVN53b1dN96VfO-uwDdLenVc",
-                authDomain: "color-code-766b4.firebaseapp.com",
-                // --- FIX: Added projectId ---
-                projectId: "color-code-766b4",
-                storageBucket: "color-code-766b4.firebasestorage.app",
-                messagingSenderId: "22883895942",
-                appId: "1:22883895942:web:f986d7759111d2ed4b5f07",
-                measurementId: "G-33RVSM8DW8"
-            };
+            // --- FIX: Use the mandatory __firebase_config global variable ---
+            // This global variable is provided by the environment and contains the correct,
+            // authorized configuration for this domain, resolving auth/unauthorized-domain errors.
+            const firebaseConfig = (typeof __firebase_config !== 'undefined' && __firebase_config)
+                ? JSON.parse(__firebase_config)
+                : {
+                    // Fallback to the original hard-coded config if the global isn't found.
+                    apiKey: "AIzaSyBXqG7qw33MVN53b1dN96VfO-uwDdLenVc",
+                    authDomain: "color-code-766b4.firebaseapp.com",
+                    projectId: "color-code-766b4",
+                    storageBucket: "color-code-766b4.firebasestorage.app",
+                    messagingSenderId: "22883895942",
+                    appId: "1:22883895942:web:f986d7759111d2ed4b5f07",
+                    measurementId: "G-33RVSM8DW8"
+                };
 
             // Initialize Firebase
             const app = initializeApp(firebaseConfig);
